@@ -13,7 +13,9 @@ from app.schemas.incident import (
     IncidentResponse,
     IncidentUpdate,
 )
+from app.schemas.investigation import InvestigationResponse
 from app.services.incident_service import IncidentService
+from app.services.investigation_service import GeminiInvestigationService
 
 router = APIRouter(prefix="/incidents", tags=["Incidents"])
 
@@ -93,3 +95,34 @@ def update_incident(
     service = IncidentService(db)
     incident = service.update_incident_status(incident_id, payload)
     return IncidentResponse.model_validate(incident)
+
+
+@router.post(
+    "/{incident_id}/investigate",
+    response_model=InvestigationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Run AI root-cause investigation on an incident",
+)
+def investigate_incident(
+    incident_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> InvestigationResponse:
+    """Trigger Gemini AI root-cause analysis for an incident."""
+    service = GeminiInvestigationService(db)
+    investigation = service.investigate_incident(incident_id)
+    return InvestigationResponse.model_validate(investigation)
+
+
+@router.get(
+    "/{incident_id}/investigations",
+    response_model=list[InvestigationResponse],
+    summary="List AI investigations for an incident",
+)
+def list_incident_investigations(
+    incident_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> list[InvestigationResponse]:
+    """Retrieve all AI investigations for a specific incident."""
+    service = GeminiInvestigationService(db)
+    investigations = service.list_investigations(incident_id)
+    return [InvestigationResponse.model_validate(item) for item in investigations]
