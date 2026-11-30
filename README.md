@@ -1,20 +1,125 @@
 # OpsPilot AI
 
-AI-powered autonomous on-call engineering platform designed to detect software incidents, investigate root causes, generate code fixes, run regression tests, and verify recovery.
+AI-powered incident monitoring, deterministic detection, and root-cause investigation platform built with FastAPI, SQLAlchemy 2.x, Alembic, and Google Gemini.
+
+---
 
 ## Current Implementation Status
 
-**Phase 1A: Backend Foundation (Implemented)**
-- Modular FastAPI backend (`backend/`)
-- Health endpoints (`GET /health`, `GET /api/v1/health`)
-- Neon PostgreSQL integration via SQLAlchemy 2.x + `psycopg` v3
-- Alembic database migrations (`0001_create_incidents`)
-- `Incident` ORM model, Pydantic v2 schemas, Repository, and Service layers
-- Incident CRUD & status-transition APIs (`/api/v1/incidents`)
-- Isolated Pytest suite (`tests/test_health.py`, `tests/test_incidents.py`)
+| Phase | Scope | Status |
+| :--- | :--- | :--- |
+| **Phase 1A** | FastAPI backend foundation, `Incident` model, CRUD & state machine, Alembic, health checks | Implemented & Unit-Tested |
+| **Phase 1B** | Webhook ingestion (`POST /api/v1/webhooks/incidents`), `Investigation` model, `GeminiInvestigationService` | Implemented & Unit-Tested (mocked Gemini) |
+| **Phase 2** | Synthetic Payment API (`services/payment_api`), Prometheus `/metrics`, `DetectionService`, `IncidentEvidence` | Implemented & Unit-Tested |
+| **Phase 2B.1** | Direct recovery lifecycle, `(service_name, source)` partial unique index, `IncidentEvidenceRepository` | Implemented & Unit-Tested |
+| **Phase 2B.2–2B.4** | Async `TelemetryPoller`, `http_request_latency_sum_ms`, availability & recovery thresholds, `X-API-Key` auth, Gemini prompt delimiters | Implemented & Unit-Tested |
+| **Phase 2B.6** | Poller double-start guard, bounded shutdown, DB `connect_timeout=10`, `SQLAlchemyError` rollback resilience | Implemented & Unit-Tested |
+| **Phase 3+** | Automated code-fix generation, GitHub PR remediation, Next.js frontend | Not Yet Implemented |
 
-*Future phases (not yet implemented): AI agents (Gemini), monitoring integrations, workflow automation, and Next.js frontend.*
+---
 
-## Quick Start (Windows PowerShell)
+## Architecture Overview
 
-See [backend/README.md](backend/README.md) for full setup, Neon PostgreSQL configuration, Alembic migrations, and testing instructions.
+```text
+Synthetic Payment API (:8001)              OpsPilot AI Backend (:8000)
+┌───────────────────────────┐              ┌────────────────────────────────────┐
+│ POST /payments            │              │ TelemetryPoller (lifespan task)    │
+│ GET  /payments/{id}       │              │   ├─ Availability & recovery track │
+│ POST /admin/inject-fault  │◄── /metrics ─┤   └─ Interval delta & latency sum  │
+│ POST /admin/reset         │              │               │                    │
+└───────────────────────────┘              │               ▼                    │
+                                           │ DetectionService.evaluate()        │
+                                           │   ├─ Incident + IncidentEvidence   │
+                                           │   └─ GeminiInvestigationService    │
+                                           │        └─ Investigation (JSON)     │
+                                           └────────────────────────────────────┘
+```
+
+### Repository Structure
+
+```text
+OpsPilot-AI/
+├── README.md
+├── backend/
+│   ├── alembic.ini
+│   ├── requirements.txt
+│   ├── .env.example
+│   ├── migrations/versions/       # Alembic migrations 0001–0005
+│   ├── app/
+│   │   ├── main.py                # FastAPI app, CORS, lifespan, TelemetryPoller
+│   │   ├── api/v1/                # health, incidents, webhooks, detection
+│   │   ├── core/                  # pydantic-settings config, logging, exceptions
+│   │   ├── database/              # SQLAlchemy 2.x engine, session, Base
+│   │   ├── dependencies/          # get_db, verify_api_key (X-API-Key)
+│   │   ├── models/                # Incident, Investigation, IncidentEvidence
+│   │   ├── repositories/          # IncidentRepository, InvestigationRepository, IncidentEvidenceRepository
+│   │   ├── schemas/               # Pydantic v2 request/response schemas
+│   │   └── services/              # IncidentService, DetectionService, TelemetryPoller, GeminiInvestigationService
+│   └── tests/                     # 30 isolated Pytest tests (SQLite + mocked HTTP/Gemini)
+└── services/
+    └── payment_api/               # Independent synthetic FastAPI service + 3 Pytest tests
+```
+
+---
+
+## Quick Start (Windows PowerShell, No Docker)
+
+### 1. Backend Setup
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Configure `backend\.env`:
+- `DATABASE_URL`: Neon PostgreSQL URL (`postgresql+psycopg://...?sslmode=require`)
+- `SECRET_KEY`: Random secret (`python -c "import secrets; print(secrets.token_urlsafe(48))"`)
+- `GEMINI_API_KEY`: Google Gemini API key (for live `/investigate` calls)
+- `API_KEY`: Optional shared secret for `X-API-Key` on `/api/v1/webhooks/*` and `/api/v1/detection/*`
+- `TELEMETRY_POLL_ENABLED=true` and `TELEMETRY_TARGETS=payment-api=http://127.0.0.1:8001/metrics`
+
+### 2. Database Migrations
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m alembic upgrade head
+```
+
+### 3. Run Services Locally
+
+```powershell
+# Terminal 1: Synthetic Payment API
+cd services\payment_api
+..\..\backend\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8001
+
+# Terminal 2: OpsPilot AI Backend (single worker required for in-process TelemetryPoller)
+cd backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+```
+
+- **OpsPilot Swagger UI**: `http://127.0.0.1:8000/docs`
+- **Payment API Swagger UI**: `http://127.0.0.1:8001/docs`
+
+---
+
+## Running Tests
+
+```powershell
+# OpsPilot Backend (30 tests — isolated SQLite & mocked external services)
+cd backend
+.\.venv\Scripts\python.exe -m pytest -v
+
+# Synthetic Payment API (3 tests)
+cd services\payment_api
+..\..\backend\.venv\Scripts\python.exe -m pytest -v
+```
+
+---
+
+## Known Limitations
+
+- **Single-instance polling**: `TelemetryPoller` runs in-process inside FastAPI's `lifespan` and is intended for a single backend worker (`--workers 1`).
+- **Live infrastructure verification**: Unit tests use isolated SQLite and mocked HTTP/Gemini; live Neon PostgreSQL migrations and live Gemini API calls require valid network/DNS access and credentials in `backend\.env`.
