@@ -2,9 +2,10 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import health, incidents, webhooks
+from app.api.v1 import detection, health, incidents, webhooks
 
 api_v1_router = APIRouter(prefix="/api/v1")
 api_v1_router.include_router(health.router)
 api_v1_router.include_router(incidents.router)
 api_v1_router.include_router(webhooks.router)
+api_v1_router.include_router(detection.router)

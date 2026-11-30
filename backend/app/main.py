@@ -4,7 +4,7 @@ import logging
 from contextlib import asynccontextmanager
 from collections.abc import AsyncGenerator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_v1_router
@@ -51,6 +51,21 @@ def create_app() -> FastAPI:
     )
 
     register_exception_handlers(app, debug=settings.debug and settings.is_development)
+
+    @app.get("/", tags=["Root"])
+    def root() -> dict[str, str]:
+        """Root endpoint with links to documentation and health check."""
+        return {
+            "application": settings.app_name,
+            "version": settings.app_version,
+            "docs": "/docs",
+            "health": "/health",
+        }
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon() -> Response:
+        """Return empty 204 for browser favicon requests."""
+        return Response(status_code=204)
 
     @app.get("/health", response_model=HealthResponse, tags=["Health"])
     def root_health() -> HealthResponse:
