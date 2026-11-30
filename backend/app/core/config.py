@@ -2,8 +2,9 @@
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlparse
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,6 +28,10 @@ class Settings(BaseSettings):
     secret_key: str = ""
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
+
+    telemetry_poll_enabled: bool = False
+    telemetry_poll_interval_seconds: int = Field(default=10, ge=1, le=3600)
+    telemetry_targets: str = ""
 
     @field_validator("debug", mode="before")
     @classmethod
@@ -55,6 +60,24 @@ class Settings(BaseSettings):
     def is_development(self) -> bool:
         """Return True when running in development mode."""
         return self.app_env == "development"
+
+    @property
+    def parsed_telemetry_targets(self) -> dict[str, str]:
+        """Parse and validate TELEMETRY_TARGETS (format: service=http://host:port/metrics,...)."""
+        targets: dict[str, str] = {}
+        if not self.telemetry_targets.strip():
+            return targets
+        for entry in self.telemetry_targets.split(","):
+            entry = entry.strip()
+            if not entry or "=" not in entry:
+                continue
+            name, url = entry.split("=", 1)
+            name = name.strip()
+            url = url.strip()
+            parsed = urlparse(url)
+            if name and parsed.scheme in {"http", "https"} and parsed.netloc:
+                targets[name] = url
+        return targets
 
 
 @lru_cache

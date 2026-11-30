@@ -13,6 +13,7 @@ from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.database.session import dispose_engine
 from app.schemas.common import HealthResponse
+from app.services.telemetry_poller import TelemetryPoller
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
     configure_logging(debug=settings.debug)
     logger.info("Starting %s v%s (%s)", settings.app_name, settings.app_version, settings.app_env)
+
+    poller: TelemetryPoller | None = None
+    if settings.telemetry_poll_enabled:
+        poller = TelemetryPoller(
+            targets=settings.parsed_telemetry_targets,
+            interval_seconds=settings.telemetry_poll_interval_seconds,
+        )
+        await poller.start()
+
     yield
+
+    if poller is not None:
+        await poller.stop()
     logger.info("Shutting down %s", settings.app_name)
     dispose_engine()
 
