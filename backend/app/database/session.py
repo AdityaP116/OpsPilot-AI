@@ -19,8 +19,14 @@ def get_engine() -> Engine:
             raise RuntimeError(
                 "DATABASE_URL is not configured. Set DATABASE_URL in your environment or .env file."
             )
+        connect_args = (
+            {"connect_timeout": 10}
+            if settings.database_url.startswith("postgresql")
+            else {}
+        )
         _engine = create_engine(
             settings.database_url,
+            connect_args=connect_args,
             pool_pre_ping=True,
             pool_size=5,
             max_overflow=10,

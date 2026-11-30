@@ -11,7 +11,7 @@ from enum import Enum
 
 import httpx
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database.session import get_session_factory
@@ -127,6 +127,9 @@ class TelemetryPoller:
 
     async def start(self) -> None:
         """Start managed AsyncClient and one polling task per target."""
+        if self._tasks:
+            logger.warning("TelemetryPoller.start() called while already running.")
+            return
         if not self.targets:
             logger.info("TelemetryPoller enabled but no valid targets configured.")
             return
@@ -137,13 +140,19 @@ class TelemetryPoller:
             self._tasks.append(task)
         logger.info("TelemetryPoller started for %d target(s).", len(self.targets))
 
-    async def stop(self) -> None:
-        """Gracefully cancel polling tasks and close AsyncClient."""
+    async def stop(self, timeout_seconds: float = 5.0) -> None:
+        """Gracefully cancel polling tasks with a bounded timeout and close AsyncClient."""
         self._stop_event.set()
         for task in self._tasks:
             task.cancel()
         if self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*self._tasks, return_exceptions=True),
+                    timeout=timeout_seconds,
+                )
+            except asyncio.TimeoutError:
+                logger.warning("Timed out waiting for poller tasks to stop.")
         self._tasks.clear()
         if self._client is not None:
             await self._client.aclose()
@@ -300,8 +309,9 @@ class TelemetryPoller:
                 state.consecutive_successes = 0
                 return False
 
-            state.consecutive_successes += 1
-            if state.consecutive_successes < self.recovery_threshold:
+            next_successes = state.consecutive_successes + 1
+            if next_successes < self.recovery_threshold:
+                state.consecutive_successes = next_successes
                 return True
 
             IncidentService(db).update_incident_status(
@@ -316,7 +326,7 @@ class TelemetryPoller:
                     avg_latency_ms=0.0,
                     telemetry_snapshot={
                         "event": "availability_recovered",
-                        "consecutive_successes": state.consecutive_successes,
+                        "consecutive_successes": next_successes,
                         "timestamp": datetime.now(timezone.utc).isoformat(),
                     },
                 )
@@ -324,6 +334,10 @@ class TelemetryPoller:
             state.consecutive_failures = 0
             state.consecutive_successes = 0
             return False
+        except SQLAlchemyError as exc:
+            db.rollback()
+            logger.error("Database error during availability recovery for %s: %s", state.service_name, exc)
+            return True
         finally:
             db.close()
 
@@ -392,6 +406,9 @@ class TelemetryPoller:
                         },
                     )
                 )
+        except SQLAlchemyError as exc:
+            db.rollback()
+            logger.error("Database error persisting availability failure for %s: %s", service_name, exc)
         finally:
             db.close()
 
@@ -402,5 +419,8 @@ class TelemetryPoller:
             DetectionService(db).evaluate(
                 DetectionEvaluateRequest(service_name=service_name, samples=samples)
             )
+        except SQLAlchemyError as exc:
+            db.rollback()
+            logger.error("Database error during detection evaluation for %s: %s", service_name, exc)
         finally:
             db.close()
