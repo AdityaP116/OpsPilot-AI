@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import DateTime, Enum, Integer, Numeric, String, Text, Uuid
+from sqlalchemy import DateTime, Enum, Index, Integer, Numeric, String, Text, Uuid, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
@@ -41,6 +41,19 @@ class Incident(Base):
     """Represents a software incident tracked by OpsPilot AI."""
 
     __tablename__ = "incidents"
+    __table_args__ = (
+        Index(
+            "uq_open_incident_per_service",
+            "service_name",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('DETECTED', 'INVESTIGATING', 'DIAGNOSED', 'REMEDIATING', 'VERIFYING')"
+            ),
+            sqlite_where=text(
+                "status IN ('DETECTED', 'INVESTIGATING', 'DIAGNOSED', 'REMEDIATING', 'VERIFYING')"
+            ),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),

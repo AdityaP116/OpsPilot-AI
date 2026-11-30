@@ -105,7 +105,7 @@ def test_list_incidents_filtering_and_pagination(client: TestClient) -> None:
     )
     client.post(
         "/api/v1/incidents",
-        json=_sample_incident_payload("INC-3003", severity="CRITICAL", service_name="billing"),
+        json=_sample_incident_payload("INC-3003", severity="CRITICAL", service_name="payments"),
     )
 
     resp_all = client.get("/api/v1/incidents?limit=2&skip=0")
@@ -118,7 +118,7 @@ def test_list_incidents_filtering_and_pagination(client: TestClient) -> None:
     assert resp_crit.status_code == 200
     assert resp_crit.json()["total"] == 2
 
-    resp_svc = client.get("/api/v1/incidents?service_name=billing&severity=CRITICAL")
+    resp_svc = client.get("/api/v1/incidents?service_name=payments&severity=CRITICAL")
     assert resp_svc.status_code == 200
     assert resp_svc.json()["total"] == 1
     assert resp_svc.json()["items"][0]["incident_number"] == "INC-3003"
@@ -137,10 +137,10 @@ def test_update_incident_status_and_invalid_transition(client: TestClient) -> No
     assert ok_resp.status_code == 200
     assert ok_resp.json()["status"] == "INVESTIGATING"
 
-    # Invalid: INVESTIGATING -> RESOLVED (skips DIAGNOSED/REMEDIATING/VERIFYING)
+    # Invalid: INVESTIGATING -> VERIFYING (skips DIAGNOSED/REMEDIATING)
     bad_resp = client.patch(
         f"/api/v1/incidents/{incident_id}",
-        json={"status": "RESOLVED"},
+        json={"status": "VERIFYING"},
     )
     assert bad_resp.status_code == 422
 

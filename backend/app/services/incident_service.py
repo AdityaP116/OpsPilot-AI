@@ -15,9 +15,21 @@ from app.repositories.incident_repository import IncidentRepository
 from app.schemas.incident import IncidentCreate, IncidentUpdate
 
 ALLOWED_STATUS_TRANSITIONS: dict[IncidentStatus, set[IncidentStatus]] = {
-    IncidentStatus.DETECTED: {IncidentStatus.INVESTIGATING, IncidentStatus.FAILED},
-    IncidentStatus.INVESTIGATING: {IncidentStatus.DIAGNOSED, IncidentStatus.FAILED},
-    IncidentStatus.DIAGNOSED: {IncidentStatus.REMEDIATING, IncidentStatus.FAILED},
+    IncidentStatus.DETECTED: {
+        IncidentStatus.INVESTIGATING,
+        IncidentStatus.RESOLVED,
+        IncidentStatus.FAILED,
+    },
+    IncidentStatus.INVESTIGATING: {
+        IncidentStatus.DIAGNOSED,
+        IncidentStatus.RESOLVED,
+        IncidentStatus.FAILED,
+    },
+    IncidentStatus.DIAGNOSED: {
+        IncidentStatus.REMEDIATING,
+        IncidentStatus.RESOLVED,
+        IncidentStatus.FAILED,
+    },
     IncidentStatus.REMEDIATING: {IncidentStatus.VERIFYING, IncidentStatus.FAILED},
     IncidentStatus.VERIFYING: {
         IncidentStatus.RESOLVED,

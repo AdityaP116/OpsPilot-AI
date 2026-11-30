@@ -6,11 +6,13 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException
 from app.models.incident import Incident, IncidentSeverity, IncidentStatus
 from app.models.incident_evidence import IncidentEvidence
+from app.repositories.incident_evidence_repository import IncidentEvidenceRepository
 from app.schemas.detection import DetectionEvaluateRequest, DetectionEvaluateResponse
 from app.schemas.incident import IncidentCreate, IncidentUpdate
 from app.services.incident_service import IncidentService
@@ -34,6 +36,7 @@ class DetectionService:
         self.db = db
         self.incident_service = IncidentService(db)
         self.investigation_service = GeminiInvestigationService(db)
+        self.evidence_repo = IncidentEvidenceRepository(db)
 
     def _classify_severity(
         self, error_rate_percent: float, avg_latency_ms: float
@@ -60,29 +63,10 @@ class DetectionService:
         return self.db.scalar(stmt)
 
     def _resolve_incident_for_recovery(self, incident: Incident) -> Incident:
-        """Transition an open incident to RESOLVED upon metric recovery."""
-        # Walk through valid transitions if needed, or resolve directly from VERIFYING
-        if incident.status == IncidentStatus.DETECTED:
-            incident = self.incident_service.update_incident_status(
-                incident.id, IncidentUpdate(status=IncidentStatus.INVESTIGATING)
-            )
-        if incident.status == IncidentStatus.INVESTIGATING:
-            incident = self.incident_service.update_incident_status(
-                incident.id, IncidentUpdate(status=IncidentStatus.DIAGNOSED)
-            )
-        if incident.status == IncidentStatus.DIAGNOSED:
-            incident = self.incident_service.update_incident_status(
-                incident.id, IncidentUpdate(status=IncidentStatus.REMEDIATING)
-            )
-        if incident.status == IncidentStatus.REMEDIATING:
-            incident = self.incident_service.update_incident_status(
-                incident.id, IncidentUpdate(status=IncidentStatus.VERIFYING)
-            )
-        if incident.status == IncidentStatus.VERIFYING:
-            incident = self.incident_service.update_incident_status(
-                incident.id, IncidentUpdate(status=IncidentStatus.RESOLVED)
-            )
-        return incident
+        """Transition an open incident directly to RESOLVED upon metric recovery."""
+        return self.incident_service.update_incident_status(
+            incident.id, IncidentUpdate(status=IncidentStatus.RESOLVED)
+        )
 
     def evaluate(self, payload: DetectionEvaluateRequest) -> DetectionEvaluateResponse:
         """Evaluate rolling-window telemetry, detect/suppress/recover, and trigger Gemini."""
@@ -144,23 +128,35 @@ class DetectionService:
             )
 
         severity = self._classify_severity(error_rate_percent, avg_latency_ms)
-        incident = self.incident_service.create_incident(
-            IncidentCreate(
-                incident_number=f"INC-{uuid.uuid4().hex[:8].upper()}",
-                title=f"Threshold breach on {payload.service_name} ({error_rate_percent:.1f}% 5xx, {avg_latency_ms:.0f}ms)",
-                description=(
-                    f"Deterministic detection triggered: error_rate={error_rate_percent:.2f}%, "
-                    f"avg_latency_ms={avg_latency_ms:.2f}, samples={sample_count}."
-                ),
-                service_name=payload.service_name,
-                severity=severity,
-                source="detection-engine",
-                error_rate=Decimal(f"{error_rate_percent:.4f}"),
-                affected_requests=error_count,
-                started_at=window_samples[0].timestamp,
-                detected_at=now,
+        try:
+            incident = self.incident_service.create_incident(
+                IncidentCreate(
+                    incident_number=f"INC-{uuid.uuid4().hex[:8].upper()}",
+                    title=f"Threshold breach on {payload.service_name} ({error_rate_percent:.1f}% 5xx, {avg_latency_ms:.0f}ms)",
+                    description=(
+                        f"Deterministic detection triggered: error_rate={error_rate_percent:.2f}%, "
+                        f"avg_latency_ms={avg_latency_ms:.2f}, samples={sample_count}."
+                    ),
+                    service_name=payload.service_name,
+                    severity=severity,
+                    source="detection-engine",
+                    error_rate=Decimal(f"{error_rate_percent:.4f}"),
+                    affected_requests=error_count,
+                    started_at=window_samples[0].timestamp,
+                    detected_at=now,
+                )
             )
-        )
+        except IntegrityError:
+            self.db.rollback()
+            existing = self._get_open_incident(payload.service_name)
+            return DetectionEvaluateResponse(
+                service_name=payload.service_name,
+                action="suppressed_duplicate",
+                incident_id=existing.id if existing else None,
+                sample_count=sample_count,
+                error_rate_percent=round(error_rate_percent, 4),
+                avg_latency_ms=round(avg_latency_ms, 2),
+            )
 
         evidence = IncidentEvidence(
             incident_id=incident.id,
@@ -174,8 +170,7 @@ class DetectionService:
                 "recent_trace_ids": [s.trace_id for s in window_samples[-5:] if s.trace_id],
             },
         )
-        self.db.add(evidence)
-        self.db.commit()
+        self.evidence_repo.create_evidence(evidence)
 
         investigation_id: uuid.UUID | None = None
         investigation_status: str | None = None
