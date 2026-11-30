@@ -3,18 +3,29 @@
 import asyncio
 import logging
 import re
+import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.database.session import get_session_factory
+from app.models.incident import Incident, IncidentSeverity, IncidentStatus
+from app.models.incident_evidence import IncidentEvidence
+from app.repositories.incident_evidence_repository import IncidentEvidenceRepository
 from app.schemas.detection import DetectionEvaluateRequest, TelemetrySample
-from app.services.detection_service import DetectionService
+from app.schemas.incident import IncidentCreate, IncidentUpdate
+from app.services.detection_service import DetectionService, OPEN_STATUSES
+from app.services.incident_service import IncidentService
 
 logger = logging.getLogger(__name__)
+
+AVAILABILITY_SOURCE = "availability-monitor"
 
 _TOTAL_RE = re.compile(r'^http_requests_total\{[^}]*\}\s+([0-9]+(?:\.[0-9]+)?)$')
 _STATUS_RE = re.compile(
@@ -57,6 +68,7 @@ class TargetState:
     prev_latency_sum_ms: float | None = None
     health_state: TargetHealthState = TargetHealthState.UNKNOWN
     consecutive_failures: int = 0
+    consecutive_successes: int = 0
 
 
 def parse_prometheus_metrics(text: str) -> ParsedPrometheusMetrics:
@@ -98,6 +110,8 @@ class TelemetryPoller:
         targets: dict[str, str],
         interval_seconds: int = 10,
         request_timeout_seconds: float = 5.0,
+        failure_threshold: int = 3,
+        recovery_threshold: int = 2,
     ) -> None:
         self.targets = {
             name: TargetState(service_name=name, url=url)
@@ -105,6 +119,8 @@ class TelemetryPoller:
         }
         self.interval_seconds = interval_seconds
         self.request_timeout_seconds = request_timeout_seconds
+        self.failure_threshold = failure_threshold
+        self.recovery_threshold = recovery_threshold
         self._client: httpx.AsyncClient | None = None
         self._tasks: list[asyncio.Task[None]] = []
         self._stop_event = asyncio.Event()
@@ -149,7 +165,7 @@ class TelemetryPoller:
                 pass
 
     async def poll_target_once(self, service_name: str) -> TargetHealthState:
-        """Scrape one target once, compute interval deltas, and invoke DetectionService."""
+        """Scrape one target once, handle availability lifecycle, and evaluate deltas."""
         state = self.targets[service_name]
         assert self._client is not None, "TelemetryPoller.start() must be called first"
 
@@ -158,50 +174,65 @@ class TelemetryPoller:
             resp.raise_for_status()
             parsed = parse_prometheus_metrics(resp.text)
         except httpx.TimeoutException:
-            state.consecutive_failures += 1
-            state.health_state = TargetHealthState.TIMEOUT
-            logger.warning("Scrape timeout for %s (%s)", service_name, state.url)
-            return state.health_state
-        except (httpx.ConnectError, httpx.HTTPStatusError, httpx.RequestError) as exc:
-            state.consecutive_failures += 1
-            state.health_state = TargetHealthState.UNREACHABLE
-            logger.warning("Target %s unreachable: %s", service_name, type(exc).__name__)
-            return state.health_state
+            return self._handle_scrape_failure(
+                state, TargetHealthState.TIMEOUT, "TIMEOUT", None, "Scrape request timed out"
+            )
+        except httpx.HTTPStatusError as exc:
+            return self._handle_scrape_failure(
+                state,
+                TargetHealthState.UNREACHABLE,
+                "UNREACHABLE",
+                exc.response.status_code,
+                f"HTTP {exc.response.status_code}",
+            )
+        except (httpx.ConnectError, httpx.RequestError) as exc:
+            return self._handle_scrape_failure(
+                state,
+                TargetHealthState.UNREACHABLE,
+                "UNREACHABLE",
+                None,
+                type(exc).__name__,
+            )
         except ValueError as exc:
-            state.consecutive_failures += 1
-            state.health_state = TargetHealthState.INVALID_METRICS
-            logger.warning("Invalid metrics from %s: %s", service_name, exc)
-            return state.health_state
+            return self._handle_scrape_failure(
+                state,
+                TargetHealthState.INVALID_METRICS,
+                "INVALID_METRICS",
+                None,
+                str(exc),
+            )
 
-        was_failing = state.consecutive_failures > 0
-        state.consecutive_failures = 0
+        is_recovering = self._handle_scrape_success(state)
 
-        # First scrape or counter reset: establish baseline without emitting negative deltas
-        if state.prev_total is None or parsed.total_requests < state.prev_total:
+        # First scrape or counter/latency reset: re-establish both baselines and skip evaluation
+        latency_reset = (
+            parsed.latency_sum_ms is not None
+            and state.prev_latency_sum_ms is not None
+            and parsed.latency_sum_ms < state.prev_latency_sum_ms
+        )
+        if state.prev_total is None or parsed.total_requests < state.prev_total or latency_reset:
             state.prev_total = parsed.total_requests
             state.prev_status_counts = parsed.status_counts.copy()
             state.prev_latency_sum_ms = parsed.latency_sum_ms
             state.health_state = (
-                TargetHealthState.RECOVERING if was_failing else TargetHealthState.HEALTHY_IDLE
+                TargetHealthState.RECOVERING if is_recovering else TargetHealthState.HEALTHY_IDLE
             )
             return state.health_state
 
         delta_total = parsed.total_requests - state.prev_total
         if delta_total == 0:
             state.health_state = (
-                TargetHealthState.RECOVERING if was_failing else TargetHealthState.HEALTHY_IDLE
+                TargetHealthState.RECOVERING if is_recovering else TargetHealthState.HEALTHY_IDLE
             )
             return state.health_state
 
-        # Compute interval average latency safely
-        if (
-            parsed.latency_sum_ms is not None
-            and state.prev_latency_sum_ms is not None
-            and parsed.latency_sum_ms >= state.prev_latency_sum_ms
-        ):
-            interval_latency_ms = (parsed.latency_sum_ms - state.prev_latency_sum_ms) / delta_total
+        # Compute true interval average latency; never silently fall back to cumulative avg
+        if parsed.latency_sum_ms is not None and state.prev_latency_sum_ms is not None:
+            interval_latency_ms = max(
+                0.0, (parsed.latency_sum_ms - state.prev_latency_sum_ms) / delta_total
+            )
         else:
-            interval_latency_ms = parsed.avg_latency_ms
+            interval_latency_ms = 0.0
 
         now = datetime.now(timezone.utc)
         samples: list[TelemetrySample] = []
@@ -222,7 +253,7 @@ class TelemetryPoller:
         state.prev_status_counts = parsed.status_counts.copy()
         state.prev_latency_sum_ms = parsed.latency_sum_ms
         state.health_state = (
-            TargetHealthState.RECOVERING if was_failing else TargetHealthState.HEALTHY_ACTIVE
+            TargetHealthState.RECOVERING if is_recovering else TargetHealthState.HEALTHY_ACTIVE
         )
 
         if samples:
@@ -230,17 +261,146 @@ class TelemetryPoller:
 
         return state.health_state
 
+    def _handle_scrape_failure(
+        self,
+        state: TargetState,
+        health_state: TargetHealthState,
+        failure_category: str,
+        http_status: int | None,
+        error_detail: str,
+    ) -> TargetHealthState:
+        """Track consecutive failures and persist/append availability incident."""
+        state.consecutive_successes = 0
+        state.consecutive_failures += 1
+        state.health_state = health_state
+        logger.warning(
+            "Target %s scrape failure (%s, count=%d): %s",
+            state.service_name,
+            failure_category,
+            state.consecutive_failures,
+            error_detail,
+        )
+        if state.consecutive_failures >= self.failure_threshold:
+            self._persist_availability_failure(
+                service_name=state.service_name,
+                failure_category=failure_category,
+                consecutive_failures=state.consecutive_failures,
+                http_status=http_status,
+                error_detail=error_detail,
+            )
+        return state.health_state
+
+    def _handle_scrape_success(self, state: TargetState) -> bool:
+        """Track consecutive successes for open availability incident recovery."""
+        db = get_session_factory()()
+        try:
+            open_inc = self._get_open_availability_incident(db, state.service_name)
+            if open_inc is None:
+                state.consecutive_failures = 0
+                state.consecutive_successes = 0
+                return False
+
+            state.consecutive_successes += 1
+            if state.consecutive_successes < self.recovery_threshold:
+                return True
+
+            IncidentService(db).update_incident_status(
+                open_inc.id, IncidentUpdate(status=IncidentStatus.RESOLVED)
+            )
+            IncidentEvidenceRepository(db).create_evidence(
+                IncidentEvidence(
+                    incident_id=open_inc.id,
+                    service_name=state.service_name,
+                    sample_count=0,
+                    error_rate_percent=0.0,
+                    avg_latency_ms=0.0,
+                    telemetry_snapshot={
+                        "event": "availability_recovered",
+                        "consecutive_successes": state.consecutive_successes,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    },
+                )
+            )
+            state.consecutive_failures = 0
+            state.consecutive_successes = 0
+            return False
+        finally:
+            db.close()
+
+    def _get_open_availability_incident(
+        self, db: Session, service_name: str
+    ) -> Incident | None:
+        """Return open availability incident for service_name, if any."""
+        stmt = (
+            select(Incident)
+            .where(
+                Incident.service_name == service_name,
+                Incident.source == AVAILABILITY_SOURCE,
+                Incident.status.in_(OPEN_STATUSES),
+            )
+            .order_by(Incident.created_at.desc())
+        )
+        return db.scalar(stmt)
+
+    def _persist_availability_failure(
+        self,
+        *,
+        service_name: str,
+        failure_category: str,
+        consecutive_failures: int,
+        http_status: int | None,
+        error_detail: str,
+    ) -> None:
+        """Create one open availability incident per target or append evidence."""
+        db = get_session_factory()()
+        try:
+            now = datetime.now(timezone.utc)
+            incident = self._get_open_availability_incident(db, service_name)
+            if incident is None:
+                try:
+                    incident = IncidentService(db).create_incident(
+                        IncidentCreate(
+                            incident_number=f"INC-{uuid.uuid4().hex[:8].upper()}",
+                            title=f"Target {service_name} unavailable ({failure_category})",
+                            description=f"Consecutive scrape failures: {consecutive_failures}.",
+                            service_name=service_name,
+                            severity=IncidentSeverity.CRITICAL,
+                            source=AVAILABILITY_SOURCE,
+                            started_at=now,
+                            detected_at=now,
+                        )
+                    )
+                except IntegrityError:
+                    db.rollback()
+                    incident = self._get_open_availability_incident(db, service_name)
+
+            if incident is not None:
+                IncidentEvidenceRepository(db).create_evidence(
+                    IncidentEvidence(
+                        incident_id=incident.id,
+                        service_name=service_name,
+                        sample_count=0,
+                        error_rate_percent=0.0,
+                        avg_latency_ms=0.0,
+                        telemetry_snapshot={
+                            "event": "availability_failure",
+                            "failure_category": failure_category,
+                            "consecutive_failures": consecutive_failures,
+                            "http_status": http_status,
+                            "error_detail": error_detail[:256],
+                            "timestamp": now.isoformat(),
+                        },
+                    )
+                )
+        finally:
+            db.close()
+
     def _evaluate_samples(self, service_name: str, samples: list[TelemetrySample]) -> None:
         """Run DetectionService.evaluate() using a scoped database session."""
-        session_factory = get_session_factory()
-        db = session_factory()
+        db = get_session_factory()()
         try:
-            service = DetectionService(db)
-            service.evaluate(
-                DetectionEvaluateRequest(
-                    service_name=service_name,
-                    samples=samples,
-                )
+            DetectionService(db).evaluate(
+                DetectionEvaluateRequest(service_name=service_name, samples=samples)
             )
         finally:
             db.close()

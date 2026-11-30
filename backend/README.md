@@ -109,6 +109,13 @@ pytest -v
   `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`
 - Use `python -m uvicorn ...` and `python -m pytest` if scripts in `.venv\Scripts` are not resolved directly.
 
+## Telemetry & Detection Architecture
+
+- **Request-level detection (`source="detection-engine"`)**: Evaluates interval deltas of HTTP requests (`http_requests_total`, `http_requests_by_status_total`, `http_request_latency_sum_ms`) against error-rate and latency thresholds. Interval average latency is computed strictly as `(current_latency_sum - prev_latency_sum) / delta_requests`.
+- **Target availability detection (`source="availability-monitor"`)**: Tracks consecutive scrape failures (`TIMEOUT`, `UNREACHABLE`, `INVALID_METRICS`). Creates an availability incident after `TELEMETRY_FAILURE_THRESHOLD` consecutive failures and resolves it only after `TELEMETRY_RECOVERY_THRESHOLD` consecutive successful scrapes. Zero-traffic scrapes count as successful availability checks without fabricating request telemetry.
+- **Single-instance limitation**: `TelemetryPoller` runs in-process inside FastAPI's `lifespan` and is intended for a single backend instance.
+- **PostgreSQL verification status**: Unit and migration tests run on isolated SQLite; live Neon PostgreSQL verification requires network/DNS access and `alembic upgrade head`.
+
 ## Known Limitations
 
 - AI root-cause investigation, code-fix generation, and monitoring webhooks are not implemented in Phase 1A.

@@ -31,6 +31,7 @@ def test_health_and_healthy_payment() -> None:
     metrics_resp = client.get("/metrics")
     assert metrics_resp.status_code == 200
     assert 'http_requests_total{service="payment-api"}' in metrics_resp.text
+    assert 'http_request_latency_sum_ms{service="payment-api"}' in metrics_resp.text
 
 
 def test_http_500_fault_injection_and_reset() -> None:

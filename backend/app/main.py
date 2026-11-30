@@ -30,6 +30,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         poller = TelemetryPoller(
             targets=settings.parsed_telemetry_targets,
             interval_seconds=settings.telemetry_poll_interval_seconds,
+            failure_threshold=settings.telemetry_failure_threshold,
+            recovery_threshold=settings.telemetry_recovery_threshold,
         )
         await poller.start()
 

@@ -43,8 +43,9 @@ class Incident(Base):
     __tablename__ = "incidents"
     __table_args__ = (
         Index(
-            "uq_open_incident_per_service",
+            "uq_open_incident_per_service_source",
             "service_name",
+            "source",
             unique=True,
             postgresql_where=text(
                 "status IN ('DETECTED', 'INVESTIGATING', 'DIAGNOSED', 'REMEDIATING', 'VERIFYING')"

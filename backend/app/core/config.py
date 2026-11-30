@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     telemetry_poll_enabled: bool = False
     telemetry_poll_interval_seconds: int = Field(default=10, ge=1, le=3600)
     telemetry_targets: str = ""
+    telemetry_failure_threshold: int = Field(default=3, ge=1, le=100)
+    telemetry_recovery_threshold: int = Field(default=2, ge=1, le=100)
 
     @field_validator("debug", mode="before")
     @classmethod

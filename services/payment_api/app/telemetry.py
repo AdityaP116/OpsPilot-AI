@@ -101,6 +101,9 @@ class TelemetryCollector:
                 "# HELP http_request_latency_avg_ms Average HTTP request latency in ms",
                 "# TYPE http_request_latency_avg_ms gauge",
                 f'http_request_latency_avg_ms{{service="{self.service_name}"}} {self.avg_latency_ms():.2f}',
+                "# HELP http_request_latency_sum_ms Cumulative sum of HTTP request latencies in ms",
+                "# TYPE http_request_latency_sum_ms counter",
+                f'http_request_latency_sum_ms{{service="{self.service_name}"}} {self.total_latency_ms:.2f}',
             ]
         )
         return "\n".join(lines) + "\n"
