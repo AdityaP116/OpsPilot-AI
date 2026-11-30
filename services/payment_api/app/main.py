@@ -84,6 +84,23 @@ async def _apply_faults() -> None:
         )
 
 
+@app.get("/")
+async def root() -> dict[str, str]:
+    """Root endpoint with links to docs, health, and metrics."""
+    return {
+        "service": SERVICE_NAME,
+        "docs": "/docs",
+        "health": "/health",
+        "metrics": "/metrics",
+    }
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> Response:
+    """Return empty 204 for browser favicon requests."""
+    return Response(status_code=204)
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     """Liveness endpoint."""

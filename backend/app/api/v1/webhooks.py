@@ -5,12 +5,13 @@ import uuid
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
+from app.dependencies.auth import verify_api_key
 from app.dependencies.database import get_db
 from app.schemas.incident import IncidentCreate, IncidentResponse
 from app.schemas.webhook import IncidentWebhookPayload
 from app.services.incident_service import IncidentService
 
-router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
+router = APIRouter(prefix="/webhooks", tags=["Webhooks"], dependencies=[Depends(verify_api_key)])
 
 
 @router.post(

@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     database_url: str = ""
     cors_origins: str = "http://localhost:3000"
     secret_key: str = ""
+    api_key: str = ""
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
 
