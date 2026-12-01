@@ -1,7 +1,10 @@
 """Tests for the Synthetic Payment API."""
 
+import os
 import sys
 from pathlib import Path
+
+os.environ["ENABLE_ADMIN_ENDPOINTS"] = "true"
 
 from fastapi.testclient import TestClient
 

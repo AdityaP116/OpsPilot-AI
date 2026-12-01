@@ -147,6 +147,19 @@ Results are saved to `eval_results/` (gitignored).
 
 > **Live Evaluation Results**: *Pending — paste real `--model live` results here after running with `GEMINI_API_KEY`.*
 
+## Security
+
+- **Threat Model**: Untrusted telemetry/logs → LLM → code patch → isolated test execution → GitHub PR.
+- **Controls**:
+  - `X-API-Key` (`verify_api_key` with `secrets.compare_digest`, fails closed outside `development`).
+  - Secret redaction (`redact_secrets`) and delimiter escaping (`sanitize_untrusted`) before DB evidence storage and LLM prompts.
+  - Path allowlist (`REMEDIATION_ALLOWED_PATHS`), diff size limit (`REMEDIATION_MAX_DIFF_CHARS`), `diff_hash` TOCTOU verification, and minimal-env `tempfile.TemporaryDirectory()` validation.
+  - Safe defaults: `REMEDIATION_AUTO_MERGE=false`, `AUTO_CREATE_PR=false`, `ENABLE_ADMIN_ENDPOINTS=false`.
+  - Next.js security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `CSP`).
+- **Known Security Limitations**:
+  - `scan_diff_for_dangerous_code()` is denylist-based and can be bypassed by obfuscated imports.
+  - On Windows without OS-level sandboxing, patched code in `tempfile.TemporaryDirectory()` can still read local files accessible to the user account.
+
 ## Known Limitations
 
 - **Single-instance polling**: `TelemetryPoller` runs in-process inside FastAPI's `lifespan` and is intended for a single backend worker (`--workers 1`).

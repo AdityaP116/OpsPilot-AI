@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from app.telemetry import TelemetryCollector
 
 APP_ENV = os.getenv("APP_ENV", "development").lower()
+ENABLE_ADMIN_ENDPOINTS = os.getenv("ENABLE_ADMIN_ENDPOINTS", "false").lower() == "true"
 SERVICE_NAME = "payment-api"
 
 app = FastAPI(title="Synthetic Payment API", version="0.1.0")
@@ -173,11 +174,11 @@ async def get_payment(payment_id: str) -> PaymentResponse:
 
 @app.post("/admin/inject-fault")
 async def inject_fault(config: FaultConfig) -> dict[str, object]:
-    """Inject faults (restricted to local development environment)."""
-    if APP_ENV != "development":
+    """Inject faults (requires ENABLE_ADMIN_ENDPOINTS=true)."""
+    if not ENABLE_ADMIN_ENDPOINTS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Fault injection is restricted to the development environment.",
+            detail="Admin endpoints are disabled.",
         )
     _fault_state.error_rate = config.error_rate
     _fault_state.latency_ms = config.latency_ms
@@ -189,10 +190,10 @@ async def inject_fault(config: FaultConfig) -> dict[str, object]:
 @app.post("/admin/reset")
 async def reset_faults() -> dict[str, str]:
     """Reset injected faults and telemetry."""
-    if APP_ENV != "development":
+    if not ENABLE_ADMIN_ENDPOINTS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Fault reset is restricted to the development environment.",
+            detail="Admin endpoints are disabled.",
         )
     _fault_state.error_rate = 0.0
     _fault_state.latency_ms = 0
@@ -204,11 +205,11 @@ async def reset_faults() -> dict[str, str]:
 
 @app.get("/admin/logs")
 async def get_logs(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, object]:
-    """Return recent structured JSON logs (development only)."""
-    if APP_ENV != "development":
+    """Return recent structured JSON logs."""
+    if not ENABLE_ADMIN_ENDPOINTS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Log inspection is restricted to the development environment.",
+            detail="Admin endpoints are disabled.",
         )
     return {"service": SERVICE_NAME, "logs": telemetry.get_logs(limit=limit)}
 

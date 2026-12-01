@@ -1,5 +1,7 @@
 """Isolated patch validation service running fixed tests in a temporary copy."""
 
+import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -16,6 +18,16 @@ from app.models.remediation import RemediationProposal, RemediationStatus
 from app.repositories.remediation_repository import RemediationRepository
 
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_DANGEROUS_ADDED_RE = re.compile(r"\b(os\.environ|subprocess|socket|eval\s*\(|exec\s*\()")
+
+
+def scan_diff_for_dangerous_code(diff_text: str) -> str | None:
+    """Reject added diff lines containing dangerous primitives (os.environ, subprocess, socket, eval, exec)."""
+    for line in diff_text.splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            if m := _DANGEROUS_ADDED_RE.search(line[1:]):
+                return f"Disallowed primitive '{m.group(1)}' in added diff line."
+    return None
 
 
 def apply_unified_diff(original_text: str, diff_text: str) -> str:
@@ -71,10 +83,16 @@ class PatchValidationService:
         self.repo_root = repo_root or Path(__file__).resolve().parents[3]
 
     def validate_proposal(self, proposal_id: uuid.UUID) -> RemediationProposal:
-        """Copy service to temp dir, apply diff, run fixed pytest command, and store result."""
+        """Copy service to temp dir, scan diff, apply diff, run fixed pytest, and store result."""
         proposal = self.repo.get_proposal(proposal_id)
         if proposal is None:
             raise NotFoundException(message=f"RemediationProposal '{proposal_id}' not found.")
+
+        if danger := scan_diff_for_dangerous_code(proposal.patch_diff):
+            proposal.status = RemediationStatus.FAILED
+            proposal.validated_at = datetime.now(timezone.utc)
+            proposal.validation_result = {"passed": False, "error": danger}
+            return self.repo.update_proposal(proposal)
 
         src_service = self.repo_root / "services" / "payment_api"
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -96,9 +114,17 @@ class PatchValidationService:
                 }
                 return self.repo.update_proposal(proposal)
 
+            minimal_env = {
+                "PATH": os.environ.get("PATH", ""),
+                "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
+                "TEMP": os.environ.get("TEMP", ""),
+                "TMP": os.environ.get("TMP", ""),
+                "PYTHONDONTWRITEBYTECODE": "1",
+            }
             proc = subprocess.run(
                 [sys.executable, "-m", "pytest", "-q"],
                 cwd=str(tmp_service),
+                env=minimal_env,
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -106,11 +132,13 @@ class PatchValidationService:
             )
             output = (proc.stdout + "\n" + proc.stderr).strip()[:2000]
             passed = proc.returncode == 0
+            diff_hash = hashlib.sha256(proposal.patch_diff.encode("utf-8")).hexdigest()
             proposal.status = RemediationStatus.VALIDATED if passed else RemediationStatus.FAILED
             proposal.validated_at = datetime.now(timezone.utc)
             proposal.validation_result = {
                 "passed": passed,
                 "returncode": proc.returncode,
+                "diff_hash": diff_hash,
                 "output": output,
             }
             return self.repo.update_proposal(proposal)

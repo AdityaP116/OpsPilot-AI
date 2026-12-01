@@ -24,7 +24,7 @@ from app.services.postmortem_service import PostmortemService
 from app.services.tool_investigator import ToolInvestigatorService
 from app.services.verification_service import VerificationService
 
-router = APIRouter(prefix="/incidents", tags=["Incidents"])
+router = APIRouter(prefix="/incidents", tags=["Incidents"], dependencies=[Depends(verify_api_key)])
 
 
 @router.post(

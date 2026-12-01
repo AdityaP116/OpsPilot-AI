@@ -1,5 +1,6 @@
 """Code-fix generation service with path allowlist and diff size enforcement."""
 
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -140,6 +141,12 @@ class RemediationService:
         proposal = self.remediation_repo.get_proposal(proposal_id)
         if proposal is None:
             raise NotFoundException(message=f"RemediationProposal '{proposal_id}' not found.")
+        if isinstance(proposal.validation_result, dict) and proposal.validation_result.get("diff_hash"):
+            current_hash = hashlib.sha256(proposal.patch_diff.encode("utf-8")).hexdigest()
+            if current_hash != proposal.validation_result["diff_hash"]:
+                raise ConflictException(
+                    message="Patch diff was modified after validation (hash mismatch)."
+                )
         proposal.status = RemediationStatus.APPROVED
         return self.remediation_repo.update_proposal(proposal)
 
@@ -158,6 +165,13 @@ class RemediationService:
             raise ConflictException(
                 message="Remediation must be approved before shipping (or set AUTO_CREATE_PR=true)."
             )
+
+        if isinstance(proposal.validation_result, dict) and proposal.validation_result.get("diff_hash"):
+            current_hash = hashlib.sha256(proposal.patch_diff.encode("utf-8")).hexdigest()
+            if current_hash != proposal.validation_result["diff_hash"]:
+                raise ConflictException(
+                    message="Patch diff was modified after validation (hash mismatch)."
+                )
 
         investigations = self.investigation_repo.list_by_incident(proposal.incident_id)
         latest_inv = investigations[0] if investigations else None
