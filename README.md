@@ -6,19 +6,19 @@ AI-powered incident monitoring, deterministic detection, and root-cause investig
 
 ## Current Implementation Status
 
-| Phase | Scope | Status |
-| :--- | :--- | :--- |
-| **Phase 1A** | FastAPI backend foundation, `Incident` model, CRUD & state machine, Alembic, health checks | Implemented & Unit-Tested |
-| **Phase 1B** | Webhook ingestion (`POST /api/v1/webhooks/incidents`), `Investigation` model, `GeminiInvestigationService` | Implemented & Unit-Tested (mocked Gemini) |
-| **Phase 2** | Synthetic Payment API (`services/payment_api`), Prometheus `/metrics`, `DetectionService`, `IncidentEvidence` | Implemented & Unit-Tested |
-| **Phase 2B.1** | Direct recovery lifecycle, `(service_name, source)` partial unique index, `IncidentEvidenceRepository` | Implemented & Unit-Tested |
-| **Phase 2B.2–2B.4** | Async `TelemetryPoller`, `http_request_latency_sum_ms`, availability & recovery thresholds, `X-API-Key` auth, Gemini prompt delimiters | Implemented & Unit-Tested |
-| **Phase 2B.6** | Poller double-start guard, bounded shutdown, DB `connect_timeout=10`, `SQLAlchemyError` rollback resilience | Implemented & Unit-Tested |
-| **Phase 3A** | Code-fix generation & `RemediationProposal` (`POST /api/v1/incidents/{id}/remediate`), path allowlist, diff limit | Implemented & Unit-Tested (mocked Gemini) |
-| **Phase 3B** | GitHub PR remediation (`GitHubAdapter`, `POST /api/v1/remediations/{id}/ship`, `REMEDIATION_AUTO_MERGE=false`) | Implemented & Unit-Tested (fake-backed GitHub) |
-| **Phase 3C** | Regression verification (`VerificationService`, `POST /api/v1/incidents/{id}/verify`) | Implemented & Unit-Tested |
-| **Phase 3F** | Postmortem generation (`PostmortemService`, `GET /api/v1/incidents/{id}/postmortem`) | Implemented & Unit-Tested |
-| **Phase 4** | Next.js frontend | Not Yet Implemented |
+| Phase               | Scope                                                                                                                                  | Status                                         |
+| :------------------ | :------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------- |
+| **Phase 1A**        | FastAPI backend foundation, `Incident` model, CRUD & state machine, Alembic, health checks                                             | Implemented & Unit-Tested                      |
+| **Phase 1B**        | Webhook ingestion (`POST /api/v1/webhooks/incidents`), `Investigation` model, `GeminiInvestigationService`                             | Implemented & Unit-Tested (mocked Gemini)      |
+| **Phase 2**         | Synthetic Payment API (`services/payment_api`), Prometheus `/metrics`, `DetectionService`, `IncidentEvidence`                          | Implemented & Unit-Tested                      |
+| **Phase 2B.1**      | Direct recovery lifecycle, `(service_name, source)` partial unique index, `IncidentEvidenceRepository`                                 | Implemented & Unit-Tested                      |
+| **Phase 2B.2–2B.4** | Async `TelemetryPoller`, `http_request_latency_sum_ms`, availability & recovery thresholds, `X-API-Key` auth, Gemini prompt delimiters | Implemented & Unit-Tested                      |
+| **Phase 2B.6**      | Poller double-start guard, bounded shutdown, DB `connect_timeout=10`, `SQLAlchemyError` rollback resilience                            | Implemented & Unit-Tested                      |
+| **Phase 3A**        | Code-fix generation & `RemediationProposal` (`POST /api/v1/incidents/{id}/remediate`), path allowlist, diff limit                      | Implemented & Unit-Tested (mocked Gemini)      |
+| **Phase 3B**        | GitHub PR remediation (`GitHubAdapter`, `POST /api/v1/remediations/{id}/ship`, `REMEDIATION_AUTO_MERGE=false`)                         | Implemented & Unit-Tested (fake-backed GitHub) |
+| **Phase 3C**        | Regression verification (`VerificationService`, `POST /api/v1/incidents/{id}/verify`)                                                  | Implemented & Unit-Tested                      |
+| **Phase 3F**        | Postmortem generation (`PostmortemService`, `GET /api/v1/incidents/{id}/postmortem`)                                                   | Implemented & Unit-Tested                      |
+| **Phase 3G**        | Next.js dashboard (`frontend/`, incident list, detail, evidence, AI reasoning, remediation approve, postmortem)                        | Implemented                                    |
 
 ---
 
@@ -79,6 +79,7 @@ Copy-Item .env.example .env
 ```
 
 Configure `backend\.env`:
+
 - `DATABASE_URL`: Neon PostgreSQL URL (`postgresql+psycopg://...?sslmode=require`)
 - `SECRET_KEY`: Random secret (`python -c "import secrets; print(secrets.token_urlsafe(48))"`)
 - `GEMINI_API_KEY`: Google Gemini API key (for live `/investigate` calls)
@@ -102,6 +103,12 @@ cd services\payment_api
 # Terminal 2: OpsPilot AI Backend (single worker required for in-process TelemetryPoller)
 cd backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+
+# Terminal 3: Next.js Frontend Dashboard
+cd frontend
+Copy-Item .env.example .env.local
+npm install
+npm run dev
 ```
 
 - **OpsPilot Swagger UI**: `http://127.0.0.1:8000/docs`

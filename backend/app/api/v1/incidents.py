@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.dependencies.auth import verify_api_key
 from app.dependencies.database import get_db
 from app.models.incident import IncidentSeverity, IncidentStatus
+from app.repositories.incident_evidence_repository import IncidentEvidenceRepository
 from app.schemas.incident import (
     IncidentCreate,
     IncidentListResponse,
@@ -132,6 +133,32 @@ def list_incident_investigations(
     service = GeminiInvestigationService(db)
     investigations = service.list_investigations(incident_id)
     return [InvestigationResponse.model_validate(item) for item in investigations]
+
+
+@router.get(
+    "/{incident_id}/evidence",
+    summary="List telemetry and log evidence for an incident",
+)
+def list_incident_evidence(
+    incident_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    """Retrieve all persisted evidence records for a specific incident."""
+    IncidentService(db).get_incident(incident_id)
+    items = IncidentEvidenceRepository(db).list_by_incident(incident_id)
+    return [
+        {
+            "id": str(e.id),
+            "incident_id": str(e.incident_id),
+            "service_name": e.service_name,
+            "sample_count": e.sample_count,
+            "error_rate_percent": e.error_rate_percent,
+            "avg_latency_ms": e.avg_latency_ms,
+            "telemetry_snapshot": e.telemetry_snapshot,
+            "created_at": e.created_at.isoformat(),
+        }
+        for e in items
+    ]
 
 
 @router.post(

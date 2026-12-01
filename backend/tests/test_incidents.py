@@ -154,3 +154,11 @@ def test_invalid_input_rejected(client: TestClient) -> None:
     extra_field_payload = _sample_incident_payload("INC-5002", id=str(uuid.uuid4()))
     resp2 = client.post("/api/v1/incidents", json=extra_field_payload)
     assert resp2.status_code == 422
+
+
+def test_list_incident_evidence_endpoint(client: TestClient) -> None:
+    """GET /api/v1/incidents/{id}/evidence returns 200 and empty list for new incident."""
+    inc = client.post("/api/v1/incidents", json=_sample_incident_payload("INC-EV-EP")).json()
+    resp = client.get(f"/api/v1/incidents/{inc['id']}/evidence")
+    assert resp.status_code == 200
+    assert resp.json() == []
