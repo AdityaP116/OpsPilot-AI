@@ -4,10 +4,11 @@ import asyncio
 import os
 import random
 import time
+import traceback
 import uuid
 from decimal import Decimal
 
-from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -26,6 +27,10 @@ class FaultConfig(BaseModel):
     error_rate: float = Field(default=0.0, ge=0.0, le=1.0, description="Probability of HTTP 500 (0-1).")
     latency_ms: int = Field(default=0, ge=0, le=30000, description="Artificial delay in milliseconds.")
     timeout: bool = Field(default=False, description="Simulate request timeout (504).")
+    fault_name: str | None = Field(
+        default=None,
+        description="Named code-path fault: null_customer_tier, slow_tax_lookup, bad_currency_threshold, division_by_zero_fee.",
+    )
 
 
 class PaymentCreate(BaseModel):
@@ -107,10 +112,43 @@ async def health() -> dict[str, str]:
     return {"status": "healthy", "service": SERVICE_NAME}
 
 
+async def _execute_named_fault(fault_name: str | None, request_id: str, route: str) -> None:
+    """Execute a named code-path fault and emit structured error logs on failure."""
+    if not fault_name:
+        return
+    try:
+        if fault_name == "null_customer_tier":
+            customer_tier: str | None = None
+            _ = customer_tier.upper()  # type: ignore[union-attr]
+        elif fault_name == "slow_tax_lookup":
+            await asyncio.sleep(0.15)
+        elif fault_name == "bad_currency_threshold":
+            raise ValueError("Currency threshold misconfigured: max_amount=0")
+        elif fault_name == "division_by_zero_fee":
+            _ = 100 / 0
+    except Exception as exc:
+        telemetry.record_log(
+            level="ERROR",
+            request_id=request_id,
+            route=route,
+            error_type=type(exc).__name__,
+            stack_trace=traceback.format_exc(),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Fault '{fault_name}' triggered: {exc}",
+        ) from exc
+
+
 @app.post("/payments", response_model=PaymentResponse, status_code=status.HTTP_201_CREATED)
-async def create_payment(payload: PaymentCreate) -> PaymentResponse:
+async def create_payment(payload: PaymentCreate, request: Request) -> PaymentResponse:
     """Create a synthetic payment."""
     await _apply_faults()
+    await _execute_named_fault(
+        _fault_state.fault_name,
+        request.headers.get("X-Trace-Id", "req-unknown"),
+        request.url.path,
+    )
     payment_id = f"pay_{uuid.uuid4().hex[:12]}"
     payment = PaymentResponse(
         payment_id=payment_id,
@@ -144,6 +182,7 @@ async def inject_fault(config: FaultConfig) -> dict[str, object]:
     _fault_state.error_rate = config.error_rate
     _fault_state.latency_ms = config.latency_ms
     _fault_state.timeout = config.timeout
+    _fault_state.fault_name = config.fault_name
     return {"status": "fault_injected", "config": _fault_state.model_dump()}
 
 
@@ -158,8 +197,20 @@ async def reset_faults() -> dict[str, str]:
     _fault_state.error_rate = 0.0
     _fault_state.latency_ms = 0
     _fault_state.timeout = False
+    _fault_state.fault_name = None
     telemetry.reset()
     return {"status": "reset"}
+
+
+@app.get("/admin/logs")
+async def get_logs(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, object]:
+    """Return recent structured JSON logs (development only)."""
+    if APP_ENV != "development":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Log inspection is restricted to the development environment.",
+        )
+    return {"service": SERVICE_NAME, "logs": telemetry.get_logs(limit=limit)}
 
 
 @app.get("/metrics", response_class=PlainTextResponse)

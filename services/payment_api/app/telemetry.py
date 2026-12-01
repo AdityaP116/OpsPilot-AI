@@ -27,10 +27,38 @@ class TelemetryCollector:
     def __init__(self, service_name: str = "payment-api", max_records: int = 1000) -> None:
         self.service_name = service_name
         self.records: deque[RequestRecord] = deque(maxlen=max_records)
+        self.logs: deque[dict[str, object]] = deque(maxlen=200)
         self.status_counts: Counter[int] = Counter()
         self.total_requests: int = 0
         self.total_errors: int = 0
         self.total_latency_ms: float = 0.0
+
+    def record_log(
+        self,
+        *,
+        level: str,
+        request_id: str,
+        route: str,
+        error_type: str | None = None,
+        stack_trace: str | None = None,
+    ) -> None:
+        """Append a structured JSON log entry to the bounded ring buffer."""
+        entry: dict[str, object] = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "level": level,
+            "service_name": self.service_name,
+            "request_id": request_id,
+            "route": route,
+            "error_type": error_type,
+            "stack_trace": stack_trace[:1000] if stack_trace else None,
+        }
+        self.logs.append(entry)
+        logger.info(json.dumps(entry))
+
+    def get_logs(self, limit: int = 50) -> list[dict[str, object]]:
+        """Return up to `limit` most recent structured log entries."""
+        items = list(self.logs)
+        return items[-limit:]
 
     def record(self, status_code: int, latency_ms: float, trace_id: str, path: str) -> None:
         """Record a completed request and emit a structured JSON log."""
@@ -73,8 +101,9 @@ class TelemetryCollector:
         return self.total_latency_ms / self.total_requests
 
     def reset(self) -> None:
-        """Reset all collected metrics."""
+        """Reset all collected metrics and logs."""
         self.records.clear()
+        self.logs.clear()
         self.status_counts.clear()
         self.total_requests = 0
         self.total_errors = 0

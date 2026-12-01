@@ -73,3 +73,32 @@ def test_latency_fault_injection() -> None:
     )
     assert resp.status_code == 201
     client.post("/admin/reset")
+
+
+def test_named_faults_and_structured_logs() -> None:
+    """Each named fault produces observable 500/latency and structured JSON logs."""
+    for fault in ("null_customer_tier", "bad_currency_threshold", "division_by_zero_fee"):
+        client.post("/admin/reset")
+        client.post("/admin/inject-fault", json={"fault_name": fault})
+        resp = client.post(
+            "/payments",
+            json={"amount": "20.00", "currency": "USD", "customer_id": "cust_4"},
+        )
+        assert resp.status_code == 500
+        logs_resp = client.get("/admin/logs")
+        assert logs_resp.status_code == 200
+        logs = logs_resp.json()["logs"]
+        assert len(logs) == 1
+        assert logs[0]["level"] == "ERROR"
+        assert logs[0]["error_type"] is not None
+        assert logs[0]["stack_trace"] is not None
+
+    # slow_tax_lookup succeeds with added latency
+    client.post("/admin/reset")
+    client.post("/admin/inject-fault", json={"fault_name": "slow_tax_lookup"})
+    slow_resp = client.post(
+        "/payments",
+        json={"amount": "20.00", "currency": "USD", "customer_id": "cust_5"},
+    )
+    assert slow_resp.status_code == 201
+    client.post("/admin/reset")

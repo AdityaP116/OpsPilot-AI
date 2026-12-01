@@ -32,4 +32,6 @@ class RemediationResponse(BaseModel):
     pr_url: str | None = None
     pr_number: int | None = None
     branch_name: str | None = None
+    validation_result: dict | None = None
+    validated_at: datetime | None = None
     created_at: datetime

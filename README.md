@@ -17,6 +17,7 @@ AI-powered incident monitoring, deterministic detection, and root-cause investig
 | **Phase 3A** | Code-fix generation & `RemediationProposal` (`POST /api/v1/incidents/{id}/remediate`), path allowlist, diff limit | Implemented & Unit-Tested (mocked Gemini) |
 | **Phase 3B** | GitHub PR remediation (`GitHubAdapter`, `POST /api/v1/remediations/{id}/ship`, `REMEDIATION_AUTO_MERGE=false`) | Implemented & Unit-Tested (fake-backed GitHub) |
 | **Phase 3C** | Regression verification (`VerificationService`, `POST /api/v1/incidents/{id}/verify`) | Implemented & Unit-Tested |
+| **Phase 3F** | Postmortem generation (`PostmortemService`, `GET /api/v1/incidents/{id}/postmortem`) | Implemented & Unit-Tested |
 | **Phase 4** | Next.js frontend | Not Yet Implemented |
 
 ---

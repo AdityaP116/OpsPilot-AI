@@ -24,8 +24,10 @@ class VerificationService:
     def verify_recovery(
         self, incident_id: uuid.UUID, payload: VerificationRequest
     ) -> VerificationResponse:
-        """Evaluate post-fix telemetry and transition incident to RESOLVED or FAILED."""
+        """Evaluate post-fix telemetry against thresholds & baseline, with flapping protection."""
         incident = self.incident_service.get_incident(incident_id)
+        history = self.evidence_repo.list_by_incident(incident.id)
+        baseline = history[0] if history else None
 
         sample_count = len(payload.samples)
         error_count = sum(1 for s in payload.samples if s.status_code >= 500)
@@ -37,19 +39,28 @@ class VerificationService:
             and avg_latency_ms < payload.latency_threshold_ms
         )
 
-        # Ensure incident is in a state that can transition to RESOLVED/FAILED
-        if incident.status == IncidentStatus.DIAGNOSED and passed:
-            target_status = IncidentStatus.RESOLVED
-        elif incident.status == IncidentStatus.DIAGNOSED and not passed:
-            target_status = IncidentStatus.FAILED
-        elif passed:
-            target_status = IncidentStatus.RESOLVED
-        else:
-            target_status = IncidentStatus.FAILED
+        # Count consecutive passing verification windows
+        prior_passes = 0
+        for ev in reversed(history):
+            snap = ev.telemetry_snapshot if isinstance(ev.telemetry_snapshot, dict) else {}
+            if snap.get("event") == "post_remediation_verification" and snap.get("verified") is True:
+                prior_passes += 1
+            elif snap.get("event") == "post_remediation_verification":
+                break
 
-        updated = self.incident_service.update_incident_status(
-            incident.id, IncidentUpdate(status=target_status)
-        )
+        if not passed:
+            updated = self.incident_service.update_incident_status(
+                incident.id, IncidentUpdate(status=IncidentStatus.FAILED)
+            )
+            outcome = "verification_failed"
+        elif prior_passes + 1 >= payload.required_consecutive_passes:
+            updated = self.incident_service.update_incident_status(
+                incident.id, IncidentUpdate(status=IncidentStatus.RESOLVED)
+            )
+            outcome = "verified_resolved"
+        else:
+            updated = incident
+            outcome = "verifying_window_passed"
 
         self.evidence_repo.create_evidence(
             IncidentEvidence(
@@ -60,7 +71,12 @@ class VerificationService:
                 avg_latency_ms=round(avg_latency_ms, 2),
                 telemetry_snapshot={
                     "event": "post_remediation_verification",
+                    "outcome": outcome,
                     "verified": passed,
+                    "before_error_rate_percent": baseline.error_rate_percent if baseline else None,
+                    "before_avg_latency_ms": baseline.avg_latency_ms if baseline else None,
+                    "after_error_rate_percent": round(error_rate_percent, 4),
+                    "after_avg_latency_ms": round(avg_latency_ms, 2),
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 },
             )

@@ -11,10 +11,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.exceptions import AppException, NotFoundException
+from app.core.exceptions import AppException, ConflictException, NotFoundException
+from app.models.incident import IncidentStatus
 from app.models.remediation import RemediationProposal, RemediationStatus
 from app.repositories.investigation_repository import InvestigationRepository
 from app.repositories.remediation_repository import RemediationRepository
+from app.schemas.incident import IncidentUpdate
 from app.services.github_adapter import GitHubAdapter
 from app.services.incident_service import IncidentService
 
@@ -133,11 +135,41 @@ class RemediationService:
         self.incident_service.get_incident(incident_id)
         return self.remediation_repo.list_by_incident(incident_id)
 
-    def ship_remediation(self, proposal_id: uuid.UUID) -> RemediationProposal:
-        """Ship a proposed remediation as a GitHub Pull Request."""
+    def approve_remediation(self, proposal_id: uuid.UUID) -> RemediationProposal:
+        """Approve a proposed or validated remediation so it can be shipped."""
         proposal = self.remediation_repo.get_proposal(proposal_id)
         if proposal is None:
             raise NotFoundException(message=f"RemediationProposal '{proposal_id}' not found.")
+        proposal.status = RemediationStatus.APPROVED
+        return self.remediation_repo.update_proposal(proposal)
+
+    def ship_remediation(self, proposal_id: uuid.UUID) -> RemediationProposal:
+        """Ship an approved remediation as a GitHub Pull Request (idempotent)."""
+        proposal = self.remediation_repo.get_proposal(proposal_id)
+        if proposal is None:
+            raise NotFoundException(message=f"RemediationProposal '{proposal_id}' not found.")
+
+        # Idempotent: do not create duplicate PRs for the same remediation
+        if proposal.pr_url is not None:
+            return proposal
+
+        settings = get_settings()
+        if proposal.status != RemediationStatus.APPROVED and not settings.auto_create_pr:
+            raise ConflictException(
+                message="Remediation must be approved before shipping (or set AUTO_CREATE_PR=true)."
+            )
+
+        investigations = self.investigation_repo.list_by_incident(proposal.incident_id)
+        latest_inv = investigations[0] if investigations else None
+        pr_body = (
+            f"## OpsPilot AI Remediation\n"
+            f"- **Incident ID**: `{proposal.incident_id}`\n"
+            f"- **Root Cause**: {latest_inv.root_cause_summary if latest_inv else 'N/A'}\n"
+            f"- **Confidence**: {latest_inv.confidence_score if latest_inv else 'N/A'}\n"
+            f"- **Validation**: {proposal.validation_result or 'Not run'}\n"
+            f"- **Explanation**: {proposal.explanation}\n"
+            f"- **Rollback**: `git revert <merge_commit>`\n"
+        )
 
         branch_name = f"opspilot/fix-{str(proposal.id)[:8]}"
         adapter = GitHubAdapter()
@@ -145,7 +177,7 @@ class RemediationService:
             pr = adapter.create_remediation_pr(
                 branch_name=branch_name,
                 title=f"fix: OpsPilot remediation for {proposal.target_file}",
-                body=proposal.explanation,
+                body=pr_body,
                 target_file=proposal.target_file,
                 patch_diff=proposal.patch_diff,
             )
@@ -161,3 +193,23 @@ class RemediationService:
         proposal.branch_name = pr.branch_name
         proposal.status = RemediationStatus.APPLIED
         return self.remediation_repo.update_proposal(proposal)
+
+    def mark_applied(self, proposal_id: uuid.UUID) -> RemediationProposal:
+        """Mark a remediation as applied and transition its incident to VERIFYING."""
+        proposal = self.remediation_repo.get_proposal(proposal_id)
+        if proposal is None:
+            raise NotFoundException(message=f"RemediationProposal '{proposal_id}' not found.")
+        proposal.status = RemediationStatus.APPLIED
+        updated = self.remediation_repo.update_proposal(proposal)
+
+        incident = self.incident_service.get_incident(proposal.incident_id)
+        if incident.status == IncidentStatus.DIAGNOSED:
+            self.incident_service.update_incident_status(
+                incident.id, IncidentUpdate(status=IncidentStatus.REMEDIATING)
+            )
+            incident = self.incident_service.get_incident(proposal.incident_id)
+        if incident.status == IncidentStatus.REMEDIATING:
+            self.incident_service.update_incident_status(
+                incident.id, IncidentUpdate(status=IncidentStatus.VERIFYING)
+            )
+        return updated

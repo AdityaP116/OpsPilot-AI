@@ -18,6 +18,9 @@ from app.schemas.investigation import InvestigationResponse
 from app.schemas.verification import VerificationRequest, VerificationResponse
 from app.services.incident_service import IncidentService
 from app.services.investigation_service import GeminiInvestigationService
+from app.services.log_ingestion_service import LogIngestionService
+from app.services.postmortem_service import PostmortemService
+from app.services.tool_investigator import ToolInvestigatorService
 from app.services.verification_service import VerificationService
 
 router = APIRouter(prefix="/incidents", tags=["Incidents"])
@@ -145,3 +148,73 @@ def verify_incident_recovery(
     """Run deterministic regression verification and resolve or fail the incident."""
     service = VerificationService(db)
     return service.verify_recovery(incident_id, payload)
+
+
+@router.post(
+    "/{incident_id}/ingest-logs",
+    dependencies=[Depends(verify_api_key)],
+    summary="Pull bounded structured logs from a monitored service into IncidentEvidence",
+)
+def ingest_incident_logs(
+    incident_id: uuid.UUID,
+    logs_url: str = Query(..., min_length=1),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Pull bounded structured logs and persist as IncidentEvidence."""
+    service = LogIngestionService(db)
+    ev = service.ingest_for_incident(incident_id, logs_url)
+    return {"evidence_id": str(ev.id), "log_count": ev.sample_count}
+
+
+@router.post(
+    "/{incident_id}/investigate-tools",
+    response_model=InvestigationResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(verify_api_key)],
+    summary="Run bounded read-only tool-calling investigation",
+)
+def investigate_incident_with_tools(
+    incident_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> InvestigationResponse:
+    """Run ToolInvestigatorService with citation verification."""
+    service = ToolInvestigatorService(db)
+    inv = service.investigate(incident_id)
+    return InvestigationResponse.model_validate(inv)
+
+
+@router.get(
+    "/{incident_id}/postmortem",
+    summary="Get or generate postmortem markdown for a resolved incident",
+)
+def get_postmortem(
+    incident_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Return stored postmortem or generate one for a RESOLVED incident."""
+    pm = PostmortemService(db).get_or_generate(incident_id, regenerate=False)
+    return {
+        "id": str(pm.id),
+        "incident_id": str(pm.incident_id),
+        "markdown": pm.markdown,
+        "generated_at": pm.generated_at.isoformat(),
+    }
+
+
+@router.post(
+    "/{incident_id}/postmortem/regenerate",
+    dependencies=[Depends(verify_api_key)],
+    summary="Regenerate postmortem markdown for a resolved incident",
+)
+def regenerate_postmortem(
+    incident_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Regenerate postmortem markdown for a RESOLVED incident."""
+    pm = PostmortemService(db).get_or_generate(incident_id, regenerate=True)
+    return {
+        "id": str(pm.id),
+        "incident_id": str(pm.incident_id),
+        "markdown": pm.markdown,
+        "generated_at": pm.generated_at.isoformat(),
+    }

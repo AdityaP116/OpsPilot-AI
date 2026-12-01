@@ -16,6 +16,7 @@ class VerificationRequest(BaseModel):
     samples: list[TelemetrySample] = Field(..., min_length=1)
     error_rate_threshold_percent: float = Field(default=5.0, ge=0.0, le=100.0)
     latency_threshold_ms: float = Field(default=1000.0, ge=0.0)
+    required_consecutive_passes: int = Field(default=1, ge=1, le=10)
 
 
 class VerificationResponse(BaseModel):

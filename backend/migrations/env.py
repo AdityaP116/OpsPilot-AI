@@ -7,7 +7,7 @@ from sqlalchemy import engine_from_config, pool
 
 from app.core.config import get_settings
 from app.database.base import Base
-from app.models import Incident, IncidentEvidence, Investigation, RemediationProposal  # noqa: F401 - register models with Base.metadata
+from app.models import Incident, IncidentEvidence, Investigation, Postmortem, RemediationProposal  # noqa: F401 - register models with Base.metadata
 
 config = context.config
 

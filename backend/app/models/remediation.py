@@ -4,7 +4,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, JSON, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
@@ -14,6 +14,7 @@ class RemediationStatus(str, enum.Enum):
     """Lifecycle status of a code-fix remediation proposal."""
 
     PROPOSED = "PROPOSED"
+    VALIDATED = "VALIDATED"
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
     APPLIED = "APPLIED"
@@ -60,6 +61,8 @@ class RemediationProposal(Base):
     pr_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     pr_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     branch_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    validation_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

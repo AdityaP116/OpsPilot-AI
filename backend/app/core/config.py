@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     remediation_allowed_paths: str = "services/payment_api/app,backend/app"
     remediation_max_diff_chars: int = Field(default=8000, ge=200, le=50000)
     remediation_auto_merge: bool = False
+    auto_create_pr: bool = False
+    auto_merge_confidence_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
 
     github_token: str = ""
     github_repo: str = ""

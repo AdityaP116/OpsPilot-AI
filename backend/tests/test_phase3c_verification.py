@@ -55,3 +55,31 @@ def test_verify_recovery_fails_and_marks_incident_failed(client: TestClient) -> 
     data = resp.json()
     assert data["verified"] is False
     assert data["incident_status"] == "FAILED"
+
+
+def test_verification_loop_flapping_fails_after_single_pass(client: TestClient) -> None:
+    """Flapping (1 pass then 1 fail with required_consecutive_passes=2) marks incident FAILED."""
+    inc = client.post(
+        "/api/v1/webhooks/incidents",
+        json={
+            "incident_number": "INC-VER-FLAP",
+            "title": "Flapping payment 500s",
+            "service_name": "payment-api",
+            "severity": "HIGH",
+        },
+    ).json()
+
+    r1 = client.post(
+        f"/api/v1/incidents/{inc['id']}/verify",
+        json={"samples": _samples(5, 200, 30.0), "required_consecutive_passes": 2},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["incident_status"] == "DETECTED"
+
+    r2 = client.post(
+        f"/api/v1/incidents/{inc['id']}/verify",
+        json={"samples": _samples(5, 500, 30.0), "required_consecutive_passes": 2},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["verified"] is False
+    assert r2.json()["incident_status"] == "FAILED"
