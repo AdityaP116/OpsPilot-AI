@@ -39,6 +39,10 @@ htmlcov/
 *.db
 *.sqlite3
 
+# Evaluation outputs (keep README)
+eval_results/*
+!eval_results/README.md
+
 # IDEs & OS
 .vscode/
 .idea/

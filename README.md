@@ -130,6 +130,23 @@ cd services\payment_api
 
 ---
 
+## Evaluation
+
+Run the evaluation harness across the 4 catalog faults:
+
+```powershell
+cd backend
+# Fake mode (offline, for CI/tests)
+.\.venv\Scripts\python.exe -m scripts.run_eval --model fake --runs 1 --verify
+
+# Live mode (requires GEMINI_API_KEY in backend/.env)
+.\.venv\Scripts\python.exe -m scripts.run_eval --model live --runs 3 --verify
+```
+
+Results are saved to `eval_results/` (gitignored).
+
+> **Live Evaluation Results**: *Pending — paste real `--model live` results here after running with `GEMINI_API_KEY`.*
+
 ## Known Limitations
 
 - **Single-instance polling**: `TelemetryPoller` runs in-process inside FastAPI's `lifespan` and is intended for a single backend worker (`--workers 1`).
