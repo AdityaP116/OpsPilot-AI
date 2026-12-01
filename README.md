@@ -1,166 +1,268 @@
 # OpsPilot AI
 
-AI-powered incident monitoring, deterministic detection, and root-cause investigation platform built with FastAPI, SQLAlchemy 2.x, Alembic, and Google Gemini.
+**The AI On-Call Engineer: Watch → Root-Cause → Fix → Prove It Worked**
+
+[![Python](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](https://fastapi.tiangolo.com/)
+[![Next.js](https://img.shields.io/badge/Next.js-15.5-black.svg)](https://nextjs.org/)
+[![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.x-red.svg)](https://www.sqlalchemy.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-336791.svg)](https://neon.tech/)
+
+OpsPilot AI is an autonomous on-call engineering platform that monitors running services, detects anomalies deterministically, investigates root causes using Google Gemini with read-only repository and telemetry tools, proposes and validates code patches in isolation, opens gated GitHub Pull Requests, verifies post-remediation recovery, and generates data-backed postmortems.
 
 ---
 
-## Current Implementation Status
+## Overview
 
-| Phase               | Scope                                                                                                                                  | Status                                         |
-| :------------------ | :------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------- |
-| **Phase 1A**        | FastAPI backend foundation, `Incident` model, CRUD & state machine, Alembic, health checks                                             | Implemented & Unit-Tested                      |
-| **Phase 1B**        | Webhook ingestion (`POST /api/v1/webhooks/incidents`), `Investigation` model, `GeminiInvestigationService`                             | Implemented & Unit-Tested (mocked Gemini)      |
-| **Phase 2**         | Synthetic Payment API (`services/payment_api`), Prometheus `/metrics`, `DetectionService`, `IncidentEvidence`                          | Implemented & Unit-Tested                      |
-| **Phase 2B.1**      | Direct recovery lifecycle, `(service_name, source)` partial unique index, `IncidentEvidenceRepository`                                 | Implemented & Unit-Tested                      |
-| **Phase 2B.2–2B.4** | Async `TelemetryPoller`, `http_request_latency_sum_ms`, availability & recovery thresholds, `X-API-Key` auth, Gemini prompt delimiters | Implemented & Unit-Tested                      |
-| **Phase 2B.6**      | Poller double-start guard, bounded shutdown, DB `connect_timeout=10`, `SQLAlchemyError` rollback resilience                            | Implemented & Unit-Tested                      |
-| **Phase 3A**        | Code-fix generation & `RemediationProposal` (`POST /api/v1/incidents/{id}/remediate`), path allowlist, diff limit                      | Implemented & Unit-Tested (mocked Gemini)      |
-| **Phase 3B**        | GitHub PR remediation (`GitHubAdapter`, `POST /api/v1/remediations/{id}/ship`, `REMEDIATION_AUTO_MERGE=false`)                         | Implemented & Unit-Tested (fake-backed GitHub) |
-| **Phase 3C**        | Regression verification (`VerificationService`, `POST /api/v1/incidents/{id}/verify`)                                                  | Implemented & Unit-Tested                      |
-| **Phase 3F**        | Postmortem generation (`PostmortemService`, `GET /api/v1/incidents/{id}/postmortem`)                                                   | Implemented & Unit-Tested                      |
-| **Phase 3G**        | Next.js dashboard (`frontend/`, incident list, detail, evidence, AI reasoning, remediation approve, postmortem)                        | Implemented                                    |
+- **Problem**: On-call engineers spend hours correlating metrics, logs, and code across disconnected tools during production incidents.
+- **Solution**: OpsPilot AI automates the full incident lifecycle (`WATCH → ROOT-CAUSE → FIX → PROVE IT WORKED`) while keeping humans in the loop via explicit approval gates.
+- **Intended Users**: SREs, backend engineers, and platform teams managing FastAPI/Python microservices.
 
 ---
 
-## Architecture Overview
+## Key Features
 
-```text
-Synthetic Payment API (:8001)              OpsPilot AI Backend (:8000)
-┌───────────────────────────┐              ┌────────────────────────────────────┐
-│ POST /payments            │              │ TelemetryPoller (lifespan task)    │
-│ GET  /payments/{id}       │              │   ├─ Availability & recovery track │
-│ POST /admin/inject-fault  │◄── /metrics ─┤   └─ Interval delta & latency sum  │
-│ POST /admin/reset         │              │               │                    │
-└───────────────────────────┘              │               ▼                    │
-                                           │ DetectionService.evaluate()        │
-                                           │   ├─ Incident + IncidentEvidence   │
-                                           │   └─ GeminiInvestigationService    │
-                                           │        └─ Investigation (JSON)     │
-                                           └────────────────────────────────────┘
+### Implemented
+- **Deterministic Incident Detection**: Rolling-window evaluation of request error rates and interval average latency (`http_request_latency_sum_ms`), severity classification, duplicate open-incident suppression, and direct recovery detection.
+- **Target Availability Monitoring**: Consecutive failure (`TIMEOUT`, `UNREACHABLE`, `INVALID_METRICS`) and consecutive recovery thresholds with persisted availability incidents.
+- **AI Root-Cause Investigation**: `GeminiInvestigationService` (structured JSON output) and `ToolInvestigatorService` (bounded read-only toolbox with strict citation verification).
+- **Isolated Patch Proposal & Validation**: Diff-bounded code-fix generation within `REMEDIATION_ALLOWED_PATHS`, validated by running `payment_api` tests inside a `tempfile.TemporaryDirectory()` with a minimal environment (no secrets).
+- **Gated GitHub PR Remediation**: `GitHubAdapter` opens PRs only after `X-API-Key`-protected approval (or `AUTO_CREATE_PR=true`), with SHA-256 `diff_hash` TOCTOU verification and `REMEDIATION_AUTO_MERGE=false` by default.
+- **Post-Remediation Verification & Postmortems**: Before/after baseline comparison with flapping protection, plus `PostmortemService` generating Markdown strictly from stored DB records.
+- **Next.js Dashboard**: Incident list, detail timeline, evidence viewer, AI reasoning & citations, diff viewer with server-side Approve action, verification metrics, and postmortem tab.
+
+### Planned
+- Multi-worker distributed poller locking.
+- Automatic PR merge detection and automated post-merge verification trigger.
+- Slack-compatible incident/PR notifications.
+
+---
+
+## Technology Stack
+
+- **Frontend**: Next.js `15.5.29`, React `19`, TypeScript `5.7`
+- **Backend**: Python `3.11+`, FastAPI, Pydantic v2, `pydantic-settings`, `httpx`
+- **Database**: Neon PostgreSQL (production), SQLite (isolated tests), SQLAlchemy `2.x` (`psycopg[binary]` v3), Alembic (`0001`–`0009`)
+- **AI / ML**: Google Gemini (`google-genai` SDK, `gemini-4-hydrogen`)
+- **Integrations**: GitHub REST API v3, Prometheus text exposition format
+- **Testing**: Pytest, FastAPI `TestClient`, ESLint (`next lint`)
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    P["Synthetic Payment API (:8001)"] -->|"/metrics & /admin/logs"| TP["TelemetryPoller & LogIngestion"]
+    TP -->|"Interval Deltas"| DS["DetectionService"]
+    DS -->|"Persist"| DB[("Neon PostgreSQL")]
+    DS -->|"Trigger"| GI["Gemini / ToolInvestigator"]
+    GI -->|"Propose Diff"| RS["RemediationService"]
+    RS -->|"Isolated Temp Dir"| PV["PatchValidationService"]
+    PV -->|"Approved + Hash Verified"| GH["GitHubAdapter (PR)"]
+    FE["Next.js Dashboard (:3000)"] -->|"Server-Side X-API-Key"| BE["OpsPilot Backend (:8000)"]
+    BE --> DB
 ```
 
-### Repository Structure
+---
+
+## Project Structure
 
 ```text
 OpsPilot-AI/
 ├── README.md
+├── docs/
+│   ├── LIVE_RUN_REPORT.md         # Live preflight & infrastructure observations
+│   └── SECURITY_AUDIT.md          # Threat model & security findings
+├── eval_results/                  # Evaluation JSON/Markdown outputs (gitignored)
 ├── backend/
 │   ├── alembic.ini
 │   ├── requirements.txt
 │   ├── .env.example
-│   ├── migrations/versions/       # Alembic migrations 0001–0005
+│   ├── migrations/versions/       # Alembic migrations 0001–0009
+│   ├── scripts/
+│   │   ├── preflight.py           # Live infrastructure preflight checks
+│   │   └── run_eval.py            # Evaluation harness (--model fake|live)
 │   ├── app/
 │   │   ├── main.py                # FastAPI app, CORS, lifespan, TelemetryPoller
-│   │   ├── api/v1/                # health, incidents, webhooks, detection
-│   │   ├── core/                  # pydantic-settings config, logging, exceptions
-│   │   ├── database/              # SQLAlchemy 2.x engine, session, Base
+│   │   ├── api/v1/                # health, incidents, remediations, webhooks, detection
+│   │   ├── core/                  # config, logging, exceptions, security (redaction/delimiters)
+│   │   ├── database/              # SQLAlchemy Base, engine, session management
 │   │   ├── dependencies/          # get_db, verify_api_key (X-API-Key)
-│   │   ├── models/                # Incident, Investigation, IncidentEvidence
-│   │   ├── repositories/          # IncidentRepository, InvestigationRepository, IncidentEvidenceRepository
-│   │   ├── schemas/               # Pydantic v2 request/response schemas
-│   │   └── services/              # IncidentService, DetectionService, TelemetryPoller, GeminiInvestigationService
-│   └── tests/                     # 30 isolated Pytest tests (SQLite + mocked HTTP/Gemini)
-└── services/
-    └── payment_api/               # Independent synthetic FastAPI service + 3 Pytest tests
+│   │   ├── models/                # Incident, Investigation, IncidentEvidence, RemediationProposal, Postmortem
+│   │   ├── repositories/          # Data access layer
+│   │   ├── schemas/               # Pydantic v2 schemas
+│   │   └── services/              # Detection, Investigation, Remediation, Validation, Verification, Postmortem
+│   └── tests/                     # 63 Pytest tests (incl. tests/security/test_adversarial.py)
+├── services/
+│   └── payment_api/               # Synthetic FastAPI service (:8001) + 4 Pytest tests
+└── frontend/                      # Next.js 15 App Router dashboard (:3000)
 ```
 
 ---
 
-## Quick Start (Windows PowerShell, No Docker)
+## Prerequisites
 
-### 1. Backend Setup
+- **OS**: Windows (PowerShell, no Docker required)
+- **Python**: `3.11+`
+- **Node.js**: `20+` (verified on `v24.18.0`)
+- **External Accounts**: Neon PostgreSQL database, Google Gemini API key, GitHub PAT (for PR shipping)
+
+---
+
+## Installation & Setup (Windows PowerShell)
 
 ```powershell
+# 1. Clone repository
+git clone https://github.com/AdityaP116/OpsPilot-AI.git
+cd OpsPilot-AI
+
+# 2. Backend setup
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-```
+# Edit backend\.env with DATABASE_URL, SECRET_KEY, API_KEY, GEMINI_API_KEY, etc.
 
-Configure `backend\.env`:
-
-- `DATABASE_URL`: Neon PostgreSQL URL (`postgresql+psycopg://...?sslmode=require`)
-- `SECRET_KEY`: Random secret (`python -c "import secrets; print(secrets.token_urlsafe(48))"`)
-- `GEMINI_API_KEY`: Google Gemini API key (for live `/investigate` calls)
-- `API_KEY`: Optional shared secret for `X-API-Key` on `/api/v1/webhooks/*` and `/api/v1/detection/*`
-- `TELEMETRY_POLL_ENABLED=true` and `TELEMETRY_TARGETS=payment-api=http://127.0.0.1:8001/metrics`
-
-### 2. Database Migrations
-
-```powershell
-cd backend
+# 3. Run Alembic migrations
 .\.venv\Scripts\python.exe -m alembic upgrade head
+
+# 4. Frontend setup
+cd ..\frontend
+Copy-Item .env.example .env.local
+# Edit frontend\.env.local with API_BASE_URL=http://127.0.0.1:8000 and matching API_KEY
+npm install
 ```
 
-### 3. Run Services Locally
+### Running Locally
 
 ```powershell
-# Terminal 1: Synthetic Payment API
+# Terminal 1: Synthetic Payment API (enable admin endpoints for local demo)
 cd services\payment_api
+$env:ENABLE_ADMIN_ENDPOINTS="true"
 ..\..\backend\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8001
 
-# Terminal 2: OpsPilot AI Backend (single worker required for in-process TelemetryPoller)
+# Terminal 2: OpsPilot Backend (single worker required for TelemetryPoller)
 cd backend
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
 
-# Terminal 3: Next.js Frontend Dashboard
+# Terminal 3: Next.js Dashboard
 cd frontend
-Copy-Item .env.example .env.local
-npm install
 npm run dev
 ```
 
 - **OpsPilot Swagger UI**: `http://127.0.0.1:8000/docs`
 - **Payment API Swagger UI**: `http://127.0.0.1:8001/docs`
+- **Frontend Dashboard**: `http://localhost:3000`
 
 ---
 
-## Running Tests
+## Environment Variables
+
+| Variable | Description | Required | Example |
+| :--- | :--- | :--- | :--- |
+| `APP_ENV` | Runtime environment (`development`, `staging`, `production`) | No | `development` |
+| `DATABASE_URL` | Neon PostgreSQL connection string (`postgresql+psycopg://`) | Yes | `postgresql+psycopg://user:pass@host/db?sslmode=require` |
+| `SECRET_KEY` | Application secret key | Yes | `<random-48-byte-urlsafe>` |
+| `API_KEY` | Shared `X-API-Key` secret (fails closed outside `development`) | Prod | `<random-32-byte-urlsafe>` |
+| `CORS_ORIGINS` | Comma-separated allowed CORS origins | No | `http://localhost:3000` |
+| `GEMINI_API_KEY` | Google Gemini API key | Yes (AI) | `<gemini-api-key>` |
+| `GEMINI_MODEL` | Gemini model identifier | No | `gemini-4-hydrogen` |
+| `TELEMETRY_POLL_ENABLED` | Enable in-process `TelemetryPoller` | No | `false` |
+| `TELEMETRY_TARGETS` | Comma-separated `service=url` targets | No | `payment-api=http://127.0.0.1:8001/metrics` |
+| `TELEMETRY_FAILURE_THRESHOLD` | Consecutive failures before availability incident | No | `3` |
+| `TELEMETRY_RECOVERY_THRESHOLD` | Consecutive successes before resolving availability incident | No | `2` |
+| `REMEDIATION_ALLOWED_PATHS` | Allowlisted repo path prefixes for patches | No | `services/payment_api/app,backend/app` |
+| `REMEDIATION_MAX_DIFF_CHARS` | Maximum unified diff size in characters | No | `8000` |
+| `REMEDIATION_AUTO_MERGE` | Auto-merge flag (defaults to `false`) | No | `false` |
+| `AUTO_CREATE_PR` | Bypass manual `/approve` gate if `true` | No | `false` |
+| `GITHUB_TOKEN` | GitHub PAT for opening PRs | PRs | `<github-pat>` |
+| `GITHUB_REPO` | Target GitHub `owner/repo` | PRs | `owner/opspilot-test` |
+| `ENABLE_ADMIN_ENDPOINTS` | Enables `/admin/*` on `payment_api` | Demo | `false` |
+| `API_BASE_URL` | Backend URL used server-side by Next.js (`frontend/.env.local`) | Yes (FE) | `http://127.0.0.1:8000` |
+
+---
+
+## API Documentation
+
+Interactive OpenAPI/Swagger documentation is available at `http://127.0.0.1:8000/docs`.
+
+| Method | Endpoint | Description | Auth |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/health` | Application liveness check | Public |
+| `GET` | `/api/v1/health` | Database connectivity check (`503` if down) | Public |
+| `GET` | `/api/v1/incidents` | List incidents with pagination & filters | `X-API-Key` |
+| `POST` | `/api/v1/incidents` | Create an incident | `X-API-Key` |
+| `GET` | `/api/v1/incidents/{id}` | Retrieve incident details | `X-API-Key` |
+| `PATCH` | `/api/v1/incidents/{id}` | Update permitted fields & status | `X-API-Key` |
+| `GET` | `/api/v1/incidents/{id}/evidence` | List persisted telemetry/log evidence | `X-API-Key` |
+| `POST` | `/api/v1/incidents/{id}/investigate` | Run structured Gemini investigation | `X-API-Key` |
+| `POST` | `/api/v1/incidents/{id}/investigate-tools` | Run bounded tool-calling investigator | `X-API-Key` |
+| `POST` | `/api/v1/incidents/{id}/ingest-logs` | Pull bounded logs into `IncidentEvidence` | `X-API-Key` |
+| `POST` | `/api/v1/incidents/{id}/remediate` | Propose allowlisted code-fix diff | `X-API-Key` |
+| `POST` | `/api/v1/remediations/{id}/validate` | Validate patch in isolated temp copy | `X-API-Key` |
+| `POST` | `/api/v1/remediations/{id}/approve` | Approve validated patch for shipping | `X-API-Key` |
+| `POST` | `/api/v1/remediations/{id}/ship` | Open GitHub PR (idempotent) | `X-API-Key` |
+| `POST` | `/api/v1/remediations/{id}/mark-applied` | Signal fix applied (`VERIFYING`) | `X-API-Key` |
+| `POST` | `/api/v1/incidents/{id}/verify` | Verify post-fix recovery | `X-API-Key` |
+| `GET` | `/api/v1/incidents/{id}/postmortem` | Get or generate postmortem Markdown | `X-API-Key` |
+| `POST` | `/api/v1/webhooks/incidents` | Ingest external alert webhook | `X-API-Key` |
+| `POST` | `/api/v1/detection/evaluate` | Evaluate rolling-window telemetry | `X-API-Key` |
+
+---
+
+## Database Design
+
+```mermaid
+erDiagram
+    INCIDENTS ||--o{ INVESTIGATIONS : has
+    INCIDENTS ||--o{ INCIDENT_EVIDENCE : has
+    INCIDENTS ||--o{ REMEDIATION_PROPOSALS : has
+    INCIDENTS ||--o| POSTMORTEMS : has
+    INVESTIGATIONS ||--o{ REMEDIATION_PROPOSALS : informs
+```
+
+- **Migrations**: Managed by Alembic (`0001`–`0009`).
+- **Concurrency Constraint**: Partial unique index `uq_open_incident_per_service_source` on `(service_name, source)` for open statuses (`DETECTED`, `INVESTIGATING`, `DIAGNOSED`, `REMEDIATING`, `VERIFYING`).
+
+---
+
+## Testing & Evaluation
 
 ```powershell
-# OpsPilot Backend (30 tests — isolated SQLite & mocked external services)
+# Backend (63 tests — isolated SQLite + mocked external services)
 cd backend
-.\.venv\Scripts\python.exe -m pytest -v
+.\.venv\Scripts\python.exe -m pytest -q
 
-# Synthetic Payment API (3 tests)
+# Synthetic Payment API (4 tests)
 cd services\payment_api
-..\..\backend\.venv\Scripts\python.exe -m pytest -v
-```
+..\..\backend\.venv\Scripts\python.exe -m pytest -q
 
----
+# Frontend build & lint
+cd frontend
+npm run build
+npm run lint
 
-## Evaluation
-
-Run the evaluation harness across the 4 catalog faults:
-
-```powershell
+# Evaluation harness
 cd backend
-# Fake mode (offline, for CI/tests)
 .\.venv\Scripts\python.exe -m scripts.run_eval --model fake --runs 1 --verify
-
-# Live mode (requires GEMINI_API_KEY in backend/.env)
-.\.venv\Scripts\python.exe -m scripts.run_eval --model live --runs 3 --verify
 ```
-
-Results are saved to `eval_results/` (gitignored).
 
 > **Live Evaluation Results**: *Pending — paste real `--model live` results here after running with `GEMINI_API_KEY`.*
 
-## Security
+---
 
-- **Threat Model**: Untrusted telemetry/logs → LLM → code patch → isolated test execution → GitHub PR.
-- **Controls**:
-  - `X-API-Key` (`verify_api_key` with `secrets.compare_digest`, fails closed outside `development`).
-  - Secret redaction (`redact_secrets`) and delimiter escaping (`sanitize_untrusted`) before DB evidence storage and LLM prompts.
-  - Path allowlist (`REMEDIATION_ALLOWED_PATHS`), diff size limit (`REMEDIATION_MAX_DIFF_CHARS`), `diff_hash` TOCTOU verification, and minimal-env `tempfile.TemporaryDirectory()` validation.
-  - Safe defaults: `REMEDIATION_AUTO_MERGE=false`, `AUTO_CREATE_PR=false`, `ENABLE_ADMIN_ENDPOINTS=false`.
-  - Next.js security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `CSP`).
-- **Known Security Limitations**:
+## Security Considerations & Known Limitations
+
+- **Controls**: `X-API-Key` (`secrets.compare_digest`, fails closed outside `development`), secret redaction (`redact_secrets`), delimiter escaping (`sanitize_untrusted`), SSRF validation on `ingest-logs`, `diff_hash` TOCTOU verification, minimal-env `tempfile.TemporaryDirectory()` validation, `ENABLE_ADMIN_ENDPOINTS=false`, `REMEDIATION_AUTO_MERGE=false`, and Next.js security headers.
+- **Known Limitations**:
+  - `TelemetryPoller` runs in-process and requires a single backend worker (`--workers 1`).
   - `scan_diff_for_dangerous_code()` is denylist-based and can be bypassed by obfuscated imports.
   - On Windows without OS-level sandboxing, patched code in `tempfile.TemporaryDirectory()` can still read local files accessible to the user account.
 
-## Known Limitations
+---
 
-- **Single-instance polling**: `TelemetryPoller` runs in-process inside FastAPI's `lifespan` and is intended for a single backend worker (`--workers 1`).
-- **Live infrastructure verification**: Unit tests use isolated SQLite and mocked HTTP/Gemini; live Neon PostgreSQL migrations and live Gemini API calls require valid network/DNS access and credentials in `backend\.env`.
+## License
+
+No license has been specified for this repository.
