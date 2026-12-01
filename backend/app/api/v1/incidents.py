@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
+from app.dependencies.auth import verify_api_key
 from app.dependencies.database import get_db
 from app.models.incident import IncidentSeverity, IncidentStatus
 from app.schemas.incident import (
@@ -14,8 +15,10 @@ from app.schemas.incident import (
     IncidentUpdate,
 )
 from app.schemas.investigation import InvestigationResponse
+from app.schemas.verification import VerificationRequest, VerificationResponse
 from app.services.incident_service import IncidentService
 from app.services.investigation_service import GeminiInvestigationService
+from app.services.verification_service import VerificationService
 
 router = APIRouter(prefix="/incidents", tags=["Incidents"])
 
@@ -126,3 +129,19 @@ def list_incident_investigations(
     service = GeminiInvestigationService(db)
     investigations = service.list_investigations(incident_id)
     return [InvestigationResponse.model_validate(item) for item in investigations]
+
+
+@router.post(
+    "/{incident_id}/verify",
+    response_model=VerificationResponse,
+    dependencies=[Depends(verify_api_key)],
+    summary="Verify post-remediation recovery using telemetry samples",
+)
+def verify_incident_recovery(
+    incident_id: uuid.UUID,
+    payload: VerificationRequest,
+    db: Session = Depends(get_db),
+) -> VerificationResponse:
+    """Run deterministic regression verification and resolve or fail the incident."""
+    service = VerificationService(db)
+    return service.verify_recovery(incident_id, payload)

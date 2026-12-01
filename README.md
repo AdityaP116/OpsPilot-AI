@@ -14,7 +14,10 @@ AI-powered incident monitoring, deterministic detection, and root-cause investig
 | **Phase 2B.1** | Direct recovery lifecycle, `(service_name, source)` partial unique index, `IncidentEvidenceRepository` | Implemented & Unit-Tested |
 | **Phase 2B.2–2B.4** | Async `TelemetryPoller`, `http_request_latency_sum_ms`, availability & recovery thresholds, `X-API-Key` auth, Gemini prompt delimiters | Implemented & Unit-Tested |
 | **Phase 2B.6** | Poller double-start guard, bounded shutdown, DB `connect_timeout=10`, `SQLAlchemyError` rollback resilience | Implemented & Unit-Tested |
-| **Phase 3+** | Automated code-fix generation, GitHub PR remediation, Next.js frontend | Not Yet Implemented |
+| **Phase 3A** | Code-fix generation & `RemediationProposal` (`POST /api/v1/incidents/{id}/remediate`), path allowlist, diff limit | Implemented & Unit-Tested (mocked Gemini) |
+| **Phase 3B** | GitHub PR remediation (`GitHubAdapter`, `POST /api/v1/remediations/{id}/ship`, `REMEDIATION_AUTO_MERGE=false`) | Implemented & Unit-Tested (fake-backed GitHub) |
+| **Phase 3C** | Regression verification (`VerificationService`, `POST /api/v1/incidents/{id}/verify`) | Implemented & Unit-Tested |
+| **Phase 4** | Next.js frontend | Not Yet Implemented |
 
 ---
 

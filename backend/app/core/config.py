@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     telemetry_failure_threshold: int = Field(default=3, ge=1, le=100)
     telemetry_recovery_threshold: int = Field(default=2, ge=1, le=100)
 
+    remediation_allowed_paths: str = "services/payment_api/app,backend/app"
+    remediation_max_diff_chars: int = Field(default=8000, ge=200, le=50000)
+    remediation_auto_merge: bool = False
+
+    github_token: str = ""
+    github_repo: str = ""
+    github_base_branch: str = "main"
+
     @field_validator("debug", mode="before")
     @classmethod
     def parse_debug(cls, v: object) -> bool:
