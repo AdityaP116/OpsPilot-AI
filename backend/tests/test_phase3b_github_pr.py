@@ -2,8 +2,10 @@
 
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import get_settings
 from app.services.github_adapter import PullRequestResult
 from app.services.remediation_service import _GeminiPatchOutput
 
@@ -68,9 +70,17 @@ def test_ship_requires_approval_gate_and_is_idempotent(client: TestClient) -> No
         assert mock_pr.call_count == 1
 
 
-def test_ship_remediation_missing_github_config_returns_503(client: TestClient) -> None:
+def test_ship_remediation_missing_github_config_returns_503(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Shipping an approved proposal without GITHUB_TOKEN/GITHUB_REPO returns 503."""
-    proposal_id = _create_proposal(client, "INC-GH-2")
-    client.post(f"/api/v1/remediations/{proposal_id}/approve")
-    ship_resp = client.post(f"/api/v1/remediations/{proposal_id}/ship")
-    assert ship_resp.status_code == 503
+    monkeypatch.setenv("GITHUB_TOKEN", "")
+    monkeypatch.setenv("GITHUB_REPO", "")
+    get_settings.cache_clear()
+    try:
+        proposal_id = _create_proposal(client, "INC-GH-2")
+        client.post(f"/api/v1/remediations/{proposal_id}/approve")
+        ship_resp = client.post(f"/api/v1/remediations/{proposal_id}/ship")
+        assert ship_resp.status_code == 503
+    finally:
+        get_settings.cache_clear()

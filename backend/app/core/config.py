@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     secret_key: str = ""
     api_key: str = ""
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-4-hydrogen"
 
     telemetry_poll_enabled: bool = False
     telemetry_poll_interval_seconds: int = Field(default=10, ge=1, le=3600)
