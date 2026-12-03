@@ -215,6 +215,14 @@ export default function IncidentDetailClient({
     typeof verEv?.telemetry_snapshot?.after_error_rate_percent === "number"
       ? verEv.telemetry_snapshot.after_error_rate_percent
       : verEv?.error_rate_percent ?? null;
+  const beforeLat =
+    typeof verEv?.telemetry_snapshot?.before_avg_latency_ms === "number"
+      ? verEv.telemetry_snapshot.before_avg_latency_ms
+      : evidence[0]?.avg_latency_ms ?? null;
+  const afterLat =
+    typeof verEv?.telemetry_snapshot?.after_avg_latency_ms === "number"
+      ? verEv.telemetry_snapshot.after_avg_latency_ms
+      : verEv?.avg_latency_ms ?? null;
 
   return (
     <div>
@@ -532,16 +540,16 @@ export default function IncidentDetailClient({
                 ) : (
                   <div className="panel-nested">
                     <div style={{ marginBottom: "0.5rem", fontWeight: 700 }}>
-                      Error rate (%) — before vs after fix
+                      Before vs after fix (error rate % &amp; avg latency ms)
                     </div>
                     <svg
                       width="100%"
-                      height="100"
-                      viewBox="0 0 400 100"
+                      height="150"
+                      viewBox="0 0 400 150"
                       role="img"
-                      aria-label={`Error rate before fix ${beforeErr ?? "not available"} percent, after fix ${afterErr ?? "not available"} percent`}
+                      aria-label={`Error rate before ${beforeErr ?? "not available"}%, after ${afterErr ?? "not available"}%; Latency before ${beforeLat ?? "not available"} ms, after ${afterLat ?? "not available"} ms`}
                     >
-                      <line x1="200" y1="6" x2="200" y2="92" stroke="var(--text-muted)" strokeDasharray="3 3" />
+                      <line x1="200" y1="6" x2="200" y2="140" stroke="var(--text-muted)" strokeDasharray="3 3" />
                       <text x="204" y="14" fontSize="10" fill="var(--text-muted)">
                         Fix applied ({verEv?.created_at ? formatTs(verEv.created_at) : "not available"})
                       </text>
@@ -549,24 +557,44 @@ export default function IncidentDetailClient({
                         x="20"
                         y="26"
                         width={Math.min(160, Math.max(4, (beforeErr ?? 0) * 1.6))}
-                        height="18"
+                        height="16"
                         fill="var(--state-failed)"
                       />
-                      <text x="20" y="58" fontSize="11" fill="var(--text-primary)">
-                        Before: {beforeErr ?? "not available"}%
+                      <text x="20" y="54" fontSize="11" fill="var(--text-primary)">
+                        Error rate before: {beforeErr ?? "not available"}%
                       </text>
                       <rect
                         x="220"
                         y="26"
                         width={Math.min(160, Math.max(4, (afterErr ?? 0) * 1.6))}
-                        height="18"
+                        height="16"
                         fill="var(--state-resolved)"
                       />
-                      <text x="220" y="58" fontSize="11" fill="var(--text-primary)">
-                        After: {afterErr ?? "not available"}%
+                      <text x="220" y="54" fontSize="11" fill="var(--text-primary)">
+                        Error rate after: {afterErr ?? "not available"}%
                       </text>
-                      <text x="20" y="84" fontSize="10" fill="var(--text-muted)">
-                        Axis: 0% to 100% error rate
+                      <rect
+                        x="20"
+                        y="72"
+                        width={Math.min(160, Math.max(4, (beforeLat ?? 0) / 15))}
+                        height="16"
+                        fill="var(--state-warning)"
+                      />
+                      <text x="20" y="100" fontSize="11" fill="var(--text-primary)">
+                        Latency before: {beforeLat ?? "not available"} ms
+                      </text>
+                      <rect
+                        x="220"
+                        y="72"
+                        width={Math.min(160, Math.max(4, (afterLat ?? 0) / 15))}
+                        height="16"
+                        fill="var(--state-active)"
+                      />
+                      <text x="220" y="100" fontSize="11" fill="var(--text-primary)">
+                        Latency after: {afterLat ?? "not available"} ms
+                      </text>
+                      <text x="20" y="130" fontSize="10" fill="var(--text-muted)">
+                        Axes: error rate (0–100%), avg latency (ms)
                       </text>
                     </svg>
                   </div>
@@ -582,9 +610,26 @@ export default function IncidentDetailClient({
               Postmortem has not been generated yet.
             </p>
           ) : (
-            <pre className="mono" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
-              {postmortem.markdown}
-            </pre>
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+              {postmortem.markdown.split("\n").map((line, i) => {
+                if (line.startsWith("### ")) {
+                  return <h4 key={i} style={{ margin: "0.5rem 0 0.25rem 0" }}>{line.slice(4)}</h4>;
+                }
+                if (line.startsWith("## ")) {
+                  return <h3 key={i} style={{ margin: "0.75rem 0 0.25rem 0" }}>{line.slice(3)}</h3>;
+                }
+                if (line.startsWith("# ")) {
+                  return <h2 key={i} style={{ margin: "0.75rem 0 0.25rem 0" }}>{line.slice(2)}</h2>;
+                }
+                if (line.startsWith("- ") || line.startsWith("* ")) {
+                  return <div key={i} style={{ paddingLeft: "1rem" }}>• {line.slice(2)}</div>;
+                }
+                if (!line.trim()) {
+                  return <div key={i} style={{ height: "0.25rem" }} />;
+                }
+                return <p key={i} style={{ margin: 0 }}>{line}</p>;
+              })}
+            </div>
           )}
         </div>
       )}

@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Incident } from "@/lib/api";
 import { SeverityIndicator, StatusBadge } from "@/components/StatusMarkers";
 
@@ -45,16 +46,38 @@ function formatAbsoluteWithTz(iso: string): string {
 }
 
 export default function IncidentListClient({ items, total }: { items: Incident[]; total: number }) {
+  const router = useRouter();
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [serviceFilter, setServiceFilter] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [liveRefresh, setLiveRefresh] = useState<boolean>(true);
   const [sortKey, setSortKey] = useState<SortKey>("started_at");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [page, setPage] = useState<number>(1);
   const rowRefs = useRef<Array<HTMLAnchorElement | null>>([]);
 
+  useEffect(() => {
+    if (!liveRefresh) return;
+    const timer = setInterval(() => router.refresh(), 5000);
+    return () => clearInterval(timer);
+  }, [liveRefresh, router]);
+
+  const services = useMemo(() => {
+    return Array.from(new Set(items.map((i) => i.service_name).filter(Boolean))).sort();
+  }, [items]);
+
   const filtered = useMemo(() => {
-    if (statusFilter === "ALL") return items;
-    return items.filter((inc) => inc.status.toUpperCase() === statusFilter);
-  }, [items, statusFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((inc) => {
+      if (statusFilter !== "ALL" && inc.status.toUpperCase() !== statusFilter) return false;
+      if (serviceFilter !== "ALL" && inc.service_name !== serviceFilter) return false;
+      if (q) {
+        const hay = `${inc.incident_number} ${inc.title} ${inc.service_name}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, statusFilter, serviceFilter, searchQuery]);
 
   const sorted = useMemo(() => {
     const copy = [...filtered];
@@ -107,8 +130,35 @@ export default function IncidentListClient({ items, total }: { items: Incident[]
         <h1 style={{ margin: 0, fontSize: "1.5rem", fontWeight: 700, letterSpacing: "-0.02em" }}>
           Incidents <span className="tabular-nums">({total})</span>
         </h1>
-        <label style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem" }}>
-          <span>Status</span>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
+          <input
+            type="search"
+            className="btn"
+            style={{ fontWeight: 400, minWidth: "180px" }}
+            placeholder="Search number or title..."
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Search incidents"
+          />
+          <select
+            className="btn"
+            value={serviceFilter}
+            onChange={(e) => {
+              setServiceFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter incidents by service"
+          >
+            <option value="ALL">All services</option>
+            {services.map((svc) => (
+              <option key={svc} value={svc}>
+                {svc}
+              </option>
+            ))}
+          </select>
           <select
             className="btn"
             value={statusFilter}
@@ -120,6 +170,7 @@ export default function IncidentListClient({ items, total }: { items: Incident[]
           >
             <option value="ALL">All statuses</option>
             <option value="OPEN">Open</option>
+            <option value="DETECTED">Detected</option>
             <option value="INVESTIGATING">Investigating</option>
             <option value="DIAGNOSED">Diagnosed</option>
             <option value="REMEDIATING">Remediating</option>
@@ -127,7 +178,18 @@ export default function IncidentListClient({ items, total }: { items: Incident[]
             <option value="RESOLVED">Resolved</option>
             <option value="FAILED">Failed</option>
           </select>
-        </label>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setLiveRefresh((v) => !v)}
+            aria-pressed={liveRefresh}
+          >
+            {liveRefresh ? "Live: On" : "Live: Paused"}
+          </button>
+          <button type="button" className="btn" onClick={() => router.refresh()}>
+            Refresh
+          </button>
+        </div>
       </div>
 
       {paged.length === 0 ? (
@@ -146,6 +208,7 @@ export default function IncidentListClient({ items, total }: { items: Incident[]
                     Number {sortKey === "incident_number" ? (sortDir === "asc" ? "↑" : "↓") : ""}
                   </button>
                 </th>
+                <th>Summary</th>
                 <th aria-sort={ariaSortFor("service_name")}>
                   <button type="button" className="sort-btn" onClick={() => toggleSort("service_name")}>
                     Service {sortKey === "service_name" ? (sortDir === "asc" ? "↑" : "↓") : ""}
@@ -184,6 +247,7 @@ export default function IncidentListClient({ items, total }: { items: Incident[]
                       {inc.incident_number}
                     </Link>
                   </td>
+                  <td>{inc.title || "not available"}</td>
                   <td>{inc.service_name || "not available"}</td>
                   <td>
                     <SeverityIndicator severity={inc.severity} />

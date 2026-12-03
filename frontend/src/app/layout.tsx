@@ -37,9 +37,15 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     >
       <body>
         <header className="site-header">
-          <Link href="/" className="site-brand">
-            OpsPilot AI
-          </Link>
+          <div style={{ display: "flex", alignItems: "center", gap: "1.25rem" }}>
+            <Link href="/" className="site-brand">
+              OpsPilot AI
+            </Link>
+            <nav aria-label="Primary" style={{ display: "flex", gap: "1rem" }}>
+              <Link href="/">Incidents</Link>
+              <Link href="/demo">Demo Controls</Link>
+            </nav>
+          </div>
           <ThemeToggle initialTheme={initialTheme} />
         </header>
         <main className="site-main">{children}</main>

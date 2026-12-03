@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     notify_webhook_url: str | None = None
     notify_webhook_secret: str | None = None
     dashboard_base_url: str = "http://localhost:3000"
+    enable_demo_controls: bool = False
 
     @field_validator("debug", mode="before")
     @classmethod

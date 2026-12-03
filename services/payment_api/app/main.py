@@ -28,6 +28,7 @@ class FaultConfig(BaseModel):
     error_rate: float = Field(default=0.0, ge=0.0, le=1.0, description="Probability of HTTP 500 (0-1).")
     latency_ms: int = Field(default=0, ge=0, le=30000, description="Artificial delay in milliseconds.")
     timeout: bool = Field(default=False, description="Simulate request timeout (504).")
+    duration_seconds: int = Field(default=60, ge=1, le=300, description="Auto-expiration duration in seconds.")
     fault_name: str | None = Field(
         default=None,
         description="Named code-path fault: null_customer_tier, slow_tax_lookup, bad_currency_threshold, division_by_zero_fee.",
@@ -53,7 +54,38 @@ class PaymentResponse(BaseModel):
 
 
 _fault_state = FaultConfig()
+_fault_expires_at: float | None = None
 _payments: dict[str, PaymentResponse] = {}
+
+
+def _require_admin_enabled() -> None:
+    """Reject admin/fault endpoints in production or when disabled."""
+    if os.getenv("APP_ENV", APP_ENV).lower() == "production":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Fault injection is disabled in production.",
+        )
+    if not ENABLE_ADMIN_ENDPOINTS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin endpoints are disabled.",
+        )
+
+
+def _clear_fault_state() -> None:
+    """Clear active fault state and expiration."""
+    global _fault_expires_at
+    _fault_state.error_rate = 0.0
+    _fault_state.latency_ms = 0
+    _fault_state.timeout = False
+    _fault_state.fault_name = None
+    _fault_expires_at = None
+
+
+def _expire_fault_if_needed() -> None:
+    """Automatically expire active fault when its duration has elapsed."""
+    if _fault_expires_at is not None and time.monotonic() >= _fault_expires_at:
+        _clear_fault_state()
 
 
 @app.middleware("http")
@@ -76,6 +108,7 @@ async def telemetry_middleware(request: Request, call_next) -> Response:
 
 async def _apply_faults() -> None:
     """Apply configured latency, timeout, or HTTP 500 faults."""
+    _expire_fault_if_needed()
     if _fault_state.latency_ms > 0:
         await asyncio.sleep(_fault_state.latency_ms / 1000.0)
     if _fault_state.timeout:
@@ -172,33 +205,60 @@ async def get_payment(payment_id: str) -> PaymentResponse:
     return payment
 
 
+@app.get("/admin/status")
+async def fault_status() -> dict[str, object]:
+    """Return current fault injection status."""
+    _require_admin_enabled()
+    _expire_fault_if_needed()
+    active = bool(
+        _fault_state.error_rate > 0
+        or _fault_state.latency_ms > 0
+        or _fault_state.timeout
+        or _fault_state.fault_name
+    )
+    remaining = (
+        max(0, int(_fault_expires_at - time.monotonic()))
+        if active and _fault_expires_at is not None
+        else 0
+    )
+    return {
+        "active": active,
+        "expires_in_seconds": remaining,
+        "config": _fault_state.model_dump(),
+    }
+
+
 @app.post("/admin/inject-fault")
 async def inject_fault(config: FaultConfig) -> dict[str, object]:
-    """Inject faults (requires ENABLE_ADMIN_ENDPOINTS=true)."""
-    if not ENABLE_ADMIN_ENDPOINTS:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin endpoints are disabled.",
-        )
+    """Inject faults (requires ENABLE_ADMIN_ENDPOINTS=true and non-production)."""
+    global _fault_expires_at
+    _require_admin_enabled()
     _fault_state.error_rate = config.error_rate
     _fault_state.latency_ms = config.latency_ms
     _fault_state.timeout = config.timeout
+    _fault_state.duration_seconds = config.duration_seconds
     _fault_state.fault_name = config.fault_name
-    return {"status": "fault_injected", "config": _fault_state.model_dump()}
+    _fault_expires_at = time.monotonic() + config.duration_seconds
+    return {
+        "status": "fault_injected",
+        "expires_in_seconds": config.duration_seconds,
+        "config": _fault_state.model_dump(),
+    }
+
+
+@app.post("/admin/stop")
+async def stop_faults() -> dict[str, str]:
+    """Immediately stop active fault injection without clearing telemetry."""
+    _require_admin_enabled()
+    _clear_fault_state()
+    return {"status": "stopped"}
 
 
 @app.post("/admin/reset")
 async def reset_faults() -> dict[str, str]:
     """Reset injected faults and telemetry."""
-    if not ENABLE_ADMIN_ENDPOINTS:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin endpoints are disabled.",
-        )
-    _fault_state.error_rate = 0.0
-    _fault_state.latency_ms = 0
-    _fault_state.timeout = False
-    _fault_state.fault_name = None
+    _require_admin_enabled()
+    _clear_fault_state()
     telemetry.reset()
     return {"status": "reset"}
 
