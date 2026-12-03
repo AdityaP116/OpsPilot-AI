@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type {
   EvidenceItem,
@@ -9,6 +9,7 @@ import type {
   Postmortem,
   RemediationProposal,
 } from "@/lib/api";
+import { SeverityIndicator, StatusBadge } from "@/components/StatusMarkers";
 
 interface Props {
   incident: Incident;
@@ -17,6 +18,77 @@ interface Props {
   remediations: RemediationProposal[];
   postmortem: Postmortem | null;
   stage: string;
+}
+
+function isSafeHttpUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function formatTs(iso: string | null | undefined): string {
+  if (!iso) return "not available";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "not available";
+  return d.toLocaleString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  });
+}
+
+function shortDiffHash(diff: string | null | undefined): string {
+  if (!diff) return "not available";
+  let h = 0x811c9dc5;
+  for (let i = 0; i < diff.length; i += 1) {
+    h ^= diff.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+function getNextAction(
+  incident: Incident,
+  investigations: Investigation[],
+  remediations: RemediationProposal[],
+): { label: string; href: string } {
+  const latestRem = remediations[remediations.length - 1];
+  if (incident.status === "RESOLVED") {
+    return { label: "Incident verified and resolved", href: "#stage-verified" };
+  }
+  if (incident.status === "FAILED") {
+    return { label: "Verification failed — review post-fix metrics", href: "#stage-verified" };
+  }
+  if (latestRem && latestRem.status !== "APPROVED" && latestRem.status !== "APPLIED") {
+    return { label: "Fix ready for review and approval", href: "#stage-fix" };
+  }
+  if (latestRem?.pr_url) {
+    return { label: "Pull request opened — awaiting verification", href: "#stage-pr" };
+  }
+  if (investigations.length > 0) {
+    return { label: "Root cause identified — awaiting remediation proposal", href: "#stage-investigated" };
+  }
+  return { label: "Investigation in progress", href: "#stage-detected" };
+}
+
+function StageDot({ done, active }: { done: boolean; active?: boolean }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <circle
+        cx="7"
+        cy="7"
+        r="5"
+        fill={done ? "var(--state-resolved)" : active ? "var(--state-active)" : "none"}
+        stroke={done ? "var(--state-resolved)" : active ? "var(--state-active)" : "var(--text-muted)"}
+        strokeWidth="2"
+      />
+    </svg>
+  );
 }
 
 export default function IncidentDetailClient({
@@ -29,16 +101,67 @@ export default function IncidentDetailClient({
 }: Props) {
   const router = useRouter();
   const [tab, setTab] = useState<"overview" | "postmortem">("overview");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({
+    detected: true,
+    investigated: true,
+    fix: true,
+    pr: true,
+    applied: false,
+    verified: true,
+  });
+  const [confirmProposal, setConfirmProposal] = useState<RemediationProposal | null>(null);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [changedStage, setChangedStage] = useState<string | null>(null);
+  const prevSigRef = useRef<string>(`${incident.status}:${investigations.length}:${remediations.length}:${evidence.length}`);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   const isActive = !["RESOLVED", "FAILED"].includes(incident.status);
+
+  useEffect(() => {
+    const sig = `${incident.status}:${investigations.length}:${remediations.length}:${evidence.length}`;
+    if (sig !== prevSigRef.current) {
+      prevSigRef.current = sig;
+      setChangedStage(stage);
+      const t = setTimeout(() => setChangedStage(null), 2000);
+      return () => clearTimeout(t);
+    }
+  }, [incident.status, investigations.length, remediations.length, evidence.length, stage]);
 
   useEffect(() => {
     if (!isActive) return;
     const timer = setInterval(() => router.refresh(), 5000);
     return () => clearInterval(timer);
   }, [isActive, router]);
+
+  // Trap focus inside confirm dialog
+  useEffect(() => {
+    if (!confirmProposal || !dialogRef.current) return;
+    const el = dialogRef.current;
+    const focusables = el.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
+    focusables[0]?.focus();
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setConfirmProposal(null);
+        return;
+      }
+      if (e.key !== "Tab" || focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [confirmProposal]);
 
   async function handleApprove(proposalId: string) {
     setApprovingId(proposalId);
@@ -47,8 +170,15 @@ export default function IncidentDetailClient({
       const res = await fetch(`/api/remediations/${proposalId}/approve`, { method: "POST" });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        setErrorMsg(body.detail || "Failed to approve remediation.");
+        if (res.status === 409) {
+          setErrorMsg(
+            `Hash mismatch (409): ${body.detail || "The proposed diff changed after validation. Refresh and review the updated diff."}`,
+          );
+        } else {
+          setErrorMsg(body.detail || `Failed to approve remediation (HTTP ${res.status}).`);
+        }
       } else {
+        setConfirmProposal(null);
         router.refresh();
       }
     } catch {
@@ -58,166 +188,435 @@ export default function IncidentDetailClient({
     }
   }
 
+  function toggleStage(key: string) {
+    setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  const latestInv = investigations[investigations.length - 1] ?? null;
+  const latestRem = remediations[remediations.length - 1] ?? null;
   const verEv = [...evidence]
     .reverse()
     .find((e) => e.telemetry_snapshot?.event === "post_remediation_verification");
 
+  const nextAction = getNextAction(incident, investigations, remediations);
+
+  const beforeErr =
+    typeof verEv?.telemetry_snapshot?.before_error_rate_percent === "number"
+      ? verEv.telemetry_snapshot.before_error_rate_percent
+      : evidence[0]?.error_rate_percent ?? null;
+  const afterErr =
+    typeof verEv?.telemetry_snapshot?.after_error_rate_percent === "number"
+      ? verEv.telemetry_snapshot.after_error_rate_percent
+      : verEv?.error_rate_percent ?? null;
+
   return (
     <div>
-      <div style={{ marginBottom: "1.5rem" }}>
-        <h1 style={{ margin: "0 0 0.5rem 0" }}>
-          {incident.incident_number}: {incident.title}
+      <div style={{ marginBottom: "1rem" }}>
+        <h1 style={{ margin: "0 0 0.375rem 0", fontSize: "1.5rem", fontWeight: 700, letterSpacing: "-0.02em" }}>
+          <span className="mono">{incident.incident_number}</span>: {incident.title}
         </h1>
-        <div style={{ display: "flex", gap: "1rem", color: "#9ca3af", fontSize: "0.9rem" }}>
-          <span>Service: <strong>{incident.service_name}</strong></span>
-          <span>Severity: <strong>{incident.severity}</strong></span>
-          <span>Status: <strong>{incident.status}</strong></span>
-          <span>Stage: <strong>{stage}</strong></span>
+        <p style={{ margin: "0 0 0.75rem 0" }}>
+          Next action: <a href={nextAction.href}>{nextAction.label}</a>
+        </p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "1rem", alignItems: "center" }}>
+          <span>
+            Service: <strong>{incident.service_name || "not available"}</strong>
+          </span>
+          <SeverityIndicator severity={incident.severity} />
+          <StatusBadge status={incident.status} />
+          <span className="tabular-nums" style={{ color: "var(--text-muted)" }}>
+            Detected: {formatTs(incident.detected_at)}
+          </span>
         </div>
       </div>
 
-      <div style={{ display: "flex", gap: "0.75rem", marginBottom: "1.5rem" }}>
+      <div role="tablist" aria-label="Incident views" style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem" }}>
         <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "overview"}
+          className={tab === "overview" ? "btn btn-primary" : "btn"}
           onClick={() => setTab("overview")}
-          style={{
-            padding: "0.5rem 1rem",
-            background: tab === "overview" ? "#2563eb" : "#1f2937",
-            color: "#fff",
-            border: "none",
-            borderRadius: "6px",
-            cursor: "pointer",
-          }}
         >
-          Overview &amp; Evidence
+          Timeline &amp; evidence
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "postmortem"}
+          className={tab === "postmortem" ? "btn btn-primary" : "btn"}
           onClick={() => setTab("postmortem")}
-          style={{
-            padding: "0.5rem 1rem",
-            background: tab === "postmortem" ? "#2563eb" : "#1f2937",
-            color: "#fff",
-            border: "none",
-            borderRadius: "6px",
-            cursor: "pointer",
-          }}
         >
           Postmortem
         </button>
       </div>
 
       {errorMsg && (
-        <div style={{ padding: "0.75rem", background: "#7f1d1d", borderRadius: "6px", marginBottom: "1rem" }}>
+        <div
+          role="alert"
+          className="panel"
+          style={{ padding: "0.75rem 1rem", marginBottom: "1rem", borderColor: "var(--state-failed)", color: "var(--state-failed)" }}
+        >
           {errorMsg}
         </div>
       )}
 
-      {tab === "postmortem" ? (
-        <div style={{ padding: "1.5rem", background: "#111827", borderRadius: "8px", border: "1px solid #1f2937" }}>
-          {postmortem ? (
-            <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>{postmortem.markdown}</pre>
-          ) : (
-            <p style={{ color: "#9ca3af", margin: 0 }}>
-              Postmortem not available (incident must be RESOLVED).
-            </p>
-          )}
+      {tab === "overview" ? (
+        <div className="panel timeline-list">
+          {/* 1. Detected */}
+          <section id="stage-detected" className={`timeline-item ${changedStage === "detected" ? "changed-highlight" : ""}`}>
+            <button
+              type="button"
+              className="timeline-header"
+              aria-expanded={expanded.detected}
+              onClick={() => toggleStage("detected")}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", fontWeight: 700 }}>
+                <StageDot done={true} />
+                Detected
+              </span>
+              <span className="tabular-nums" style={{ color: "var(--text-muted)" }}>
+                {evidence.length} evidence item(s) · {expanded.detected ? "Collapse" : "Expand"}
+              </span>
+            </button>
+            {expanded.detected && (
+              <div className="timeline-body">
+                {evidence.length === 0 ? (
+                  <p style={{ margin: 0, color: "var(--text-muted)" }}>No evidence snapshots recorded yet.</p>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                    {evidence.map((ev, idx) => (
+                      <div key={ev.id} id={`evidence-${ev.id}`} className="panel-nested">
+                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.25rem" }}>
+                          <strong>Evidence #{idx + 1}</strong>
+                          <span className="tabular-nums" style={{ color: "var(--text-muted)" }}>
+                            {formatTs(ev.created_at)}
+                          </span>
+                        </div>
+                        <div className="tabular-nums">
+                          Samples: {ev.sample_count} | Error rate: {ev.error_rate_percent}% | Avg latency: {ev.avg_latency_ms} ms
+                        </div>
+                        {ev.telemetry_snapshot && (
+                          <pre className="mono" style={{ margin: "0.5rem 0 0 0", whiteSpace: "pre-wrap", overflowX: "auto" }}>
+                            {JSON.stringify(ev.telemetry_snapshot, null, 2)}
+                          </pre>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 2. Investigated */}
+          <section id="stage-investigated" className={`timeline-item ${changedStage === "investigated" ? "changed-highlight" : ""}`}>
+            <button
+              type="button"
+              className="timeline-header"
+              aria-expanded={expanded.investigated}
+              onClick={() => toggleStage("investigated")}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", fontWeight: 700 }}>
+                <StageDot done={Boolean(latestInv)} active={!latestInv && isActive} />
+                Investigated
+              </span>
+              <span style={{ color: "var(--text-muted)" }}>
+                {latestInv ? latestInv.model_name : "Pending"} · {expanded.investigated ? "Collapse" : "Expand"}
+              </span>
+            </button>
+            {expanded.investigated && (
+              <div className="timeline-body">
+                {!latestInv ? (
+                  <p style={{ margin: 0, color: "var(--text-muted)" }}>Investigation has not completed yet.</p>
+                ) : (
+                  <div className="panel-nested">
+                    <p style={{ marginTop: 0 }}>
+                      <strong>Root cause:</strong> {latestInv.root_cause_summary || "not available"}
+                    </p>
+                    <p>
+                      <strong>Suggested remediation:</strong> {latestInv.suggested_remediation || "not available"}
+                    </p>
+                    {evidence.length > 0 && (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+                        <span style={{ color: "var(--text-muted)" }}>Citations:</span>
+                        {evidence.map((ev, idx) => (
+                          <a key={ev.id} href={`#evidence-${ev.id}`} className="mono">
+                            Evidence #{idx + 1}
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 3. Fix proposed */}
+          <section id="stage-fix" className={`timeline-item ${changedStage === "fix_proposed" ? "changed-highlight" : ""}`}>
+            <button
+              type="button"
+              className="timeline-header"
+              aria-expanded={expanded.fix}
+              onClick={() => toggleStage("fix")}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", fontWeight: 700 }}>
+                <StageDot done={Boolean(latestRem)} active={Boolean(latestInv && !latestRem)} />
+                Fix proposed
+              </span>
+              <span style={{ color: "var(--text-muted)" }}>
+                {latestRem ? latestRem.status : "Pending"} · {expanded.fix ? "Collapse" : "Expand"}
+              </span>
+            </button>
+            {expanded.fix && (
+              <div className="timeline-body">
+                {!latestRem ? (
+                  <p style={{ margin: 0, color: "var(--text-muted)" }}>No remediation proposal generated yet.</p>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                    <div>
+                      <strong>Target file:</strong>{" "}
+                      <span className="mono">{latestRem.target_file || "not available"}</span>
+                    </div>
+                    <div>
+                      <strong>Validation:</strong>{" "}
+                      {latestRem.validation_result?.passed === true
+                        ? "passed"
+                        : latestRem.validation_result?.passed === false
+                          ? "failed"
+                          : "not available"}{" "}
+                      | <strong>Diff hash:</strong>{" "}
+                      <span className="mono">{shortDiffHash(latestRem.patch_diff)}</span>
+                    </div>
+                    <div className="diff-block mono" role="region" aria-label="Proposed patch diff">
+                      {(latestRem.patch_diff || "").split("\n").map((line, i) => {
+                        const cls = line.startsWith("+")
+                          ? "diff-line diff-add"
+                          : line.startsWith("-")
+                            ? "diff-line diff-rem"
+                            : "diff-line";
+                        return (
+                          <span key={i} className={cls}>
+                            {line}
+                          </span>
+                        );
+                      })}
+                    </div>
+                    {latestRem.status !== "APPROVED" && latestRem.status !== "APPLIED" && (
+                      <div>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => setConfirmProposal(latestRem)}
+                        >
+                          Approve fix
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 4. PR opened */}
+          <section id="stage-pr" className={`timeline-item ${changedStage === "pr_opened" ? "changed-highlight" : ""}`}>
+            <button
+              type="button"
+              className="timeline-header"
+              aria-expanded={expanded.pr}
+              onClick={() => toggleStage("pr")}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", fontWeight: 700 }}>
+                <StageDot done={Boolean(latestRem?.pr_url)} />
+                PR opened
+              </span>
+              <span style={{ color: "var(--text-muted)" }}>
+                {latestRem?.pr_url ? "Opened" : "Pending"} · {expanded.pr ? "Collapse" : "Expand"}
+              </span>
+            </button>
+            {expanded.pr && (
+              <div className="timeline-body">
+                {latestRem?.pr_url && isSafeHttpUrl(latestRem.pr_url) ? (
+                  <a href={latestRem.pr_url} target="_blank" rel="noopener noreferrer" className="mono">
+                    {latestRem.pr_url}
+                  </a>
+                ) : (
+                  <span style={{ color: "var(--text-muted)" }}>not available</span>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 5. Applied */}
+          <section id="stage-applied" className="timeline-item">
+            <button
+              type="button"
+              className="timeline-header"
+              aria-expanded={expanded.applied}
+              onClick={() => toggleStage("applied")}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", fontWeight: 700 }}>
+                <StageDot done={latestRem?.status === "APPROVED" || latestRem?.status === "APPLIED"} />
+                Applied
+              </span>
+              <span className="tabular-nums" style={{ color: "var(--text-muted)" }}>
+                {latestRem?.status === "APPROVED" || latestRem?.status === "APPLIED" ? latestRem.status : "Pending"} · {expanded.applied ? "Collapse" : "Expand"}
+              </span>
+            </button>
+            {expanded.applied && (
+              <div className="timeline-body">
+                {latestRem?.status === "APPROVED" || latestRem?.status === "APPLIED" ? (
+                  <span>Remediation {latestRem.status.toLowerCase()}.</span>
+                ) : (
+                  <span style={{ color: "var(--text-muted)" }}>Awaiting human approval.</span>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 6. Verified */}
+          <section id="stage-verified" className={`timeline-item ${changedStage === "verified" ? "changed-highlight" : ""}`}>
+            <button
+              type="button"
+              className="timeline-header"
+              aria-expanded={expanded.verified}
+              onClick={() => toggleStage("verified")}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", fontWeight: 700 }}>
+                <StageDot done={incident.status === "RESOLVED"} active={incident.status === "VERIFYING"} />
+                Verified
+              </span>
+              <span style={{ color: "var(--text-muted)" }}>
+                {incident.status === "RESOLVED"
+                  ? "Resolved"
+                  : incident.status === "FAILED"
+                    ? "Failed"
+                    : "Pending"}{" "}
+                · {expanded.verified ? "Collapse" : "Expand"}
+              </span>
+            </button>
+            {expanded.verified && (
+              <div className="timeline-body">
+                {beforeErr === null && afterErr === null ? (
+                  <p style={{ margin: 0, color: "var(--text-muted)" }}>
+                    Post-remediation verification metrics are not available yet.
+                  </p>
+                ) : (
+                  <div className="panel-nested">
+                    <div style={{ marginBottom: "0.5rem", fontWeight: 700 }}>
+                      Error rate: before vs after fix
+                    </div>
+                    <svg
+                      width="100%"
+                      height="90"
+                      viewBox="0 0 400 90"
+                      role="img"
+                      aria-label={`Error rate before fix ${beforeErr ?? "not available"} percent, after fix ${afterErr ?? "not available"} percent`}
+                    >
+                      <line x1="200" y1="6" x2="200" y2="84" stroke="var(--text-muted)" strokeDasharray="3 3" />
+                      <text x="204" y="14" fontSize="10" fill="var(--text-muted)">
+                        Fix applied
+                      </text>
+                      <rect
+                        x="20"
+                        y="26"
+                        width={Math.min(160, Math.max(4, (beforeErr ?? 0) * 1.6))}
+                        height="18"
+                        fill="var(--state-failed)"
+                      />
+                      <text x="20" y="58" fontSize="11" fill="var(--text-primary)">
+                        Before: {beforeErr ?? "not available"}%
+                      </text>
+                      <rect
+                        x="220"
+                        y="26"
+                        width={Math.min(160, Math.max(4, (afterErr ?? 0) * 1.6))}
+                        height="18"
+                        fill="var(--state-resolved)"
+                      />
+                      <text x="220" y="58" fontSize="11" fill="var(--text-primary)">
+                        After: {afterErr ?? "not available"}%
+                      </text>
+                    </svg>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
         </div>
       ) : (
-        <div style={{ display: "grid", gap: "1.5rem" }}>
-          {/* Timeline */}
-          <section style={{ padding: "1.25rem", background: "#111827", borderRadius: "8px", border: "1px solid #1f2937" }}>
-            <h2 style={{ marginTop: 0 }}>Timeline</h2>
-            <ul style={{ margin: 0, paddingLeft: "1.25rem", lineHeight: 1.8 }}>
-              <li>Detected: {new Date(incident.detected_at).toLocaleString()}</li>
-              <li>Investigation: {investigations[0] ? new Date(investigations[0].created_at).toLocaleString() : "not available"}</li>
-              <li>Remediation: {remediations[0] ? new Date(remediations[0].created_at).toLocaleString() : "not available"}</li>
-              <li>Resolved: {incident.resolved_at ? new Date(incident.resolved_at).toLocaleString() : "not available"}</li>
-            </ul>
-          </section>
+        <div className="panel" style={{ padding: "1rem" }}>
+          {!postmortem ? (
+            <p style={{ margin: 0, color: "var(--text-muted)" }}>
+              Postmortem has not been generated yet.
+            </p>
+          ) : (
+            <pre className="mono" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+              {postmortem.markdown}
+            </pre>
+          )}
+        </div>
+      )}
 
-          {/* Evidence */}
-          <section style={{ padding: "1.25rem", background: "#111827", borderRadius: "8px", border: "1px solid #1f2937" }}>
-            <h2 style={{ marginTop: 0 }}>Evidence ({evidence.length})</h2>
-            {evidence.length === 0 ? (
-              <p style={{ color: "#9ca3af" }}>No evidence recorded yet.</p>
-            ) : (
-              evidence.map((ev) => (
-                <div key={ev.id} style={{ padding: "0.75rem", background: "#0b0f19", borderRadius: "6px", marginBottom: "0.75rem" }}>
-                  <div style={{ fontSize: "0.875rem", color: "#9ca3af" }}>
-                    Samples: {ev.sample_count} | Error Rate: {ev.error_rate_percent}% | Avg Latency: {ev.avg_latency_ms}ms
-                  </div>
-                  <pre style={{ fontSize: "0.8rem", overflowX: "auto", margin: "0.5rem 0 0 0" }}>
-                    {JSON.stringify(ev.telemetry_snapshot, null, 2)}
-                  </pre>
-                </div>
-              ))
-            )}
-          </section>
-
-          {/* AI Reasoning */}
-          <section style={{ padding: "1.25rem", background: "#111827", borderRadius: "8px", border: "1px solid #1f2937" }}>
-            <h2 style={{ marginTop: 0 }}>AI Reasoning</h2>
-            {investigations.length === 0 ? (
-              <p style={{ color: "#9ca3af" }}>No investigations recorded yet.</p>
-            ) : (
-              investigations.map((inv) => (
-                <div key={inv.id} style={{ marginBottom: "1rem" }}>
-                  <p><strong>Root Cause:</strong> {inv.root_cause_summary}</p>
-                  <p><strong>Confidence:</strong> {inv.confidence_score ?? "not available"}</p>
-                  <p><strong>Suggested Remediation:</strong> {inv.suggested_remediation}</p>
-                </div>
-              ))
-            )}
-          </section>
-
-          {/* Remediation */}
-          <section style={{ padding: "1.25rem", background: "#111827", borderRadius: "8px", border: "1px solid #1f2937" }}>
-            <h2 style={{ marginTop: 0 }}>Remediation Proposals</h2>
-            {remediations.length === 0 ? (
-              <p style={{ color: "#9ca3af" }}>No remediation proposals yet.</p>
-            ) : (
-              remediations.map((rem) => (
-                <div key={rem.id} style={{ padding: "0.75rem", background: "#0b0f19", borderRadius: "6px", marginBottom: "0.75rem" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span><strong>{rem.target_file}</strong> ({rem.status})</span>
-                    {rem.status === "PROPOSED" || rem.status === "VALIDATED" ? (
-                      <button
-                        onClick={() => handleApprove(rem.id)}
-                        disabled={approvingId === rem.id}
-                        style={{ padding: "0.4rem 0.8rem", background: "#16a34a", color: "#fff", border: "none", borderRadius: "6px", cursor: "pointer" }}
-                      >
-                        {approvingId === rem.id ? "Approving..." : "Approve"}
-                      </button>
-                    ) : null}
-                  </div>
-                  {rem.pr_url && (
-                    <p style={{ margin: "0.5rem 0" }}>
-                      PR: <a href={rem.pr_url} target="_blank" rel="noreferrer">{rem.pr_url}</a>
-                    </p>
-                  )}
-                  <pre style={{ fontSize: "0.8rem", overflowX: "auto", marginTop: "0.5rem" }}>{rem.patch_diff}</pre>
-                </div>
-              ))
-            )}
-          </section>
-
-          {/* Verification */}
-          <section style={{ padding: "1.25rem", background: "#111827", borderRadius: "8px", border: "1px solid #1f2937" }}>
-            <h2 style={{ marginTop: 0 }}>Verification (Before / After)</h2>
-            {verEv ? (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
-                <div>
-                  <div>Before Error Rate: {String(verEv.telemetry_snapshot.before_error_rate_percent ?? "not available")}%</div>
-                  <div>After Error Rate: {String(verEv.telemetry_snapshot.after_error_rate_percent ?? "not available")}%</div>
-                </div>
-                <div>
-                  <div>Before Latency: {String(verEv.telemetry_snapshot.before_avg_latency_ms ?? "not available")} ms</div>
-                  <div>After Latency: {String(verEv.telemetry_snapshot.after_avg_latency_ms ?? "not available")} ms</div>
-                </div>
+      {confirmProposal && (
+        <div className="modal-backdrop" role="presentation" onClick={() => setConfirmProposal(null)}>
+          <div
+            ref={dialogRef}
+            className="modal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="approve-dialog-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="approve-dialog-title" style={{ marginTop: 0, fontSize: "1.125rem" }}>
+              Confirm remediation approval
+            </h2>
+            <p style={{ marginTop: 0, color: "var(--text-muted)" }}>
+              Review the touched file, validation status, and diff hash before approving.
+            </p>
+            <div className="panel-nested" style={{ marginBottom: "1rem", display: "flex", flexDirection: "column", gap: "0.375rem" }}>
+              <div>
+                <strong>File touched:</strong>{" "}
+                <span className="mono">{confirmProposal.target_file || "not available"}</span>
               </div>
-            ) : (
-              <p style={{ color: "#9ca3af" }}>Verification not available yet.</p>
+              <div>
+                <strong>Validation result:</strong>{" "}
+                {confirmProposal.validation_result?.passed === true
+                  ? "passed"
+                  : confirmProposal.validation_result?.passed === false
+                    ? "failed"
+                    : "not available"}
+              </div>
+              <div>
+                <strong>Diff hash:</strong>{" "}
+                <span className="mono">{shortDiffHash(confirmProposal.patch_diff)}</span>
+              </div>
+            </div>
+            {(confirmProposal.validation_result?.passed !== true || !confirmProposal.patch_diff) && (
+              <p style={{ color: "var(--state-failed)", marginTop: 0 }}>
+                Approval disabled: validation must pass and diff must be present.
+              </p>
             )}
-          </section>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem" }}>
+              <button type="button" className="btn" onClick={() => setConfirmProposal(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={
+                  approvingId === confirmProposal.id ||
+                  confirmProposal.validation_result?.passed !== true ||
+                  !confirmProposal.patch_diff
+                }
+                onClick={() => handleApprove(confirmProposal.id)}
+              >
+                {approvingId === confirmProposal.id ? "Approving..." : "Confirm approval"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

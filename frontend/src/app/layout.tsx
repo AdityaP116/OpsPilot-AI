@@ -1,25 +1,48 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
+import { Atkinson_Hyperlegible, JetBrains_Mono } from "next/font/google";
 import Link from "next/link";
+import ThemeToggle from "@/components/ThemeToggle";
 import "./globals.css";
 
+const atkinson = Atkinson_Hyperlegible({
+  subsets: ["latin"],
+  weight: ["400", "700"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "OpsPilot AI — Autonomous On-Call Engineer",
+  title: "OpsPilot AI — Incident Console",
   description: "Incident detection, root-cause investigation, remediation, and verification.",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const cookieStore = await cookies();
+  const rawTheme = cookieStore.get("opspilot-theme")?.value;
+  const initialTheme = rawTheme === "light" || rawTheme === "dark" ? rawTheme : null;
+
   return (
-    <html lang="en">
+    <html
+      lang="en"
+      className={`${atkinson.variable} ${jetbrainsMono.variable}`}
+      data-theme={initialTheme ?? undefined}
+    >
       <body>
-        <header style={{ borderBottom: "1px solid #1f2937", padding: "1rem 2rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <Link href="/" style={{ fontSize: "1.25rem", fontWeight: 700, color: "#f9fafb" }}>
+        <header className="site-header">
+          <Link href="/" className="site-brand">
             OpsPilot AI
           </Link>
-          <span style={{ fontSize: "0.875rem", color: "#9ca3af" }}>
-            WATCH → ROOT-CAUSE → FIX → PROVE IT WORKED
-          </span>
+          <ThemeToggle initialTheme={initialTheme} />
         </header>
-        <main style={{ maxWidth: "1100px", margin: "0 auto", padding: "2rem" }}>{children}</main>
+        <main className="site-main">{children}</main>
       </body>
     </html>
   );

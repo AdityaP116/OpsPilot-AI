@@ -21,9 +21,9 @@ export default async function IncidentDetailPage({
 
   if (!incident) {
     return (
-      <div style={{ padding: "1.5rem", background: "#1f2937", borderRadius: "8px" }}>
-        <p>Incident not found or backend unreachable.</p>
-        <Link href="/">← Back to Incidents</Link>
+      <div className="panel" style={{ padding: "1.5rem" }}>
+        <p style={{ marginTop: 0 }}>Incident not found or backend unreachable.</p>
+        <Link href="/">Incidents</Link>
       </div>
     );
   }
@@ -39,9 +39,9 @@ export default async function IncidentDetailPage({
 
   return (
     <div>
-      <div style={{ marginBottom: "1rem" }}>
-        <Link href="/">← Back to Incidents</Link>
-      </div>
+      <nav aria-label="Breadcrumb" style={{ marginBottom: "0.75rem", color: "var(--text-muted)" }}>
+        <Link href="/">Incidents</Link> / <span className="mono">{incident.incident_number}</span>
+      </nav>
       <IncidentDetailClient
         incident={incident}
         evidence={evidence}
