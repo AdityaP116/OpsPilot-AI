@@ -8,6 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.config import get_settings
 from app.database.base import Base
 from app.dependencies.database import get_db
 from app.main import app
@@ -38,8 +39,10 @@ def db_session() -> Generator[Session, None, None]:
 
 
 @pytest.fixture(scope="function")
-def client(db_session: Session) -> Generator[TestClient, None, None]:
+def client(db_session: Session, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
     """Provide a FastAPI TestClient wired to the isolated test database."""
+    monkeypatch.setenv("API_KEY", "")
+    get_settings.cache_clear()
 
     def override_get_db() -> Generator[Session, None, None]:
         yield db_session
@@ -48,3 +51,4 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+    get_settings.cache_clear()

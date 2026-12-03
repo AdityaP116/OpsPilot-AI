@@ -251,3 +251,44 @@ def test_redact_secrets_skips_empty_api_key(monkeypatch: pytest.MonkeyPatch) -> 
         assert redact_secrets("normal log line") == "normal log line"
     finally:
         get_settings.cache_clear()
+
+
+def test_api_key_enforced_in_development_when_set_and_all_non_public_routes_protected(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When API_KEY is set, X-API-Key is required in development on all non-allowlisted routes."""
+    from app.main import app
+
+    public_paths = {
+        "/",
+        "/favicon.ico",
+        "/health",
+        "/api/v1/health",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/docs/oauth2-redirect",
+    }
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("API_KEY", "dev-secret-key-123")
+    get_settings.cache_clear()
+    try:
+        assert client.get("/api/v1/incidents").status_code == 401
+        assert client.get("/api/v1/incidents", headers={"X-API-Key": "wrong"}).status_code == 401
+        assert client.get("/api/v1/incidents", headers={"X-API-Key": "dev-secret-key-123"}).status_code == 200
+
+        for route in app.routes:
+            path = getattr(route, "path", None)
+            if not path or path in public_paths:
+                continue
+            for method in getattr(route, "methods", set()):
+                if method in {"HEAD", "OPTIONS"}:
+                    continue
+                test_path = path.replace("{incident_id}", "00000000-0000-0000-0000-000000000000").replace(
+                    "{proposal_id}", "00000000-0000-0000-0000-000000000000"
+                )
+                resp = client.request(method, test_path)
+                assert resp.status_code == 401, f"{method} {path} was reachable without X-API-Key ({resp.status_code})"
+    finally:
+        get_settings.cache_clear()
