@@ -46,6 +46,7 @@ Autonomous on-call incident response console: watch telemetry, investigate root 
 - **Bounded Tool-Calling Investigator:** Read-only tools with untrusted-data XML delimiters (`<untrusted_...>`), `redact_secrets()`, and strict citation verification.
 - **Past-Incident Matching (`find_similar_incidents`):** Matches `RESOLVED` incidents for the same service with `verified_resolved` verification and `APPLIED` remediation, ranked by `target_file`, `failure_category`, or `>= 2` distinctive non-stopword keywords.
 - **Next.js Incident Console:** Self-hosted `Atkinson Hyperlegible` + `JetBrains Mono` typography, light/muted-dark themes (`prefers-color-scheme` + cookie toggle), sortable/keyboard-navigable incident table, expandable lifecycle timeline, before/after SVG verification chart, and focus-trapped approval confirmation dialog.
+- **Interactive Demo Controls (`/demo`):** Controlled `http_500`, `high_latency`, and `combined` fault injection against `payment-api` with auto-expiration (`1–300s`), `APP_ENV=production` rejection, and a live incident pipeline view (`Automated-test verified`, `Live E2E: Not verified`).
 - **n8n Webhook Notifier:** Non-blocking post-commit notifications for `incident_opened`, `pr_ready`, `verified_resolved`, and `verification_failed` with bounded deduplication and payload size cap (`4096` bytes).
 
 ## Tech Stack
@@ -125,6 +126,7 @@ Open `http://localhost:3000`.
 | `NOTIFY_WEBHOOK_URL` | n8n webhook URL (`https://`, or `http://localhost` only) | No |
 | `NOTIFY_WEBHOOK_SECRET` | HMAC-SHA256 secret for `X-OpsPilot-Signature` | No |
 | `DASHBOARD_BASE_URL` | Base URL for `dashboard_url` in notifications | No |
+| `ENABLE_DEMO_CONTROLS` | Enable `/api/v1/demo/*` fault-injection controls (never in production) | No (default `false`) |
 
 **Frontend (`frontend/.env.local`):**
 
@@ -137,8 +139,11 @@ Open `http://localhost:3000`.
 ## Testing & Verification
 
 ```bash
-# Backend unit & integration tests (SQLite, no network)
+# Backend unit & integration tests (84 passed, SQLite, no network)
 cd backend; .\.venv\Scripts\python.exe -m pytest -q
+
+# Synthetic Payment API tests (4 passed)
+cd services/payment_api; ..\..\backend\.venv\Scripts\python.exe -m pytest -q
 
 # Frontend production build, lint, and WCAG contrast check
 cd frontend; npm run build; npm run lint; node scripts/check-contrast.mjs
