@@ -82,6 +82,18 @@ class VerificationService:
             )
         )
 
+        if outcome in {"verified_resolved", "verification_failed"}:
+            from app.services.notifier import schedule_notification
+
+            schedule_notification(
+                event_type=outcome,
+                incident_id=str(updated.id),
+                incident_number=updated.incident_number,
+                service=updated.service_name,
+                severity=str(updated.severity.value if hasattr(updated.severity, "value") else updated.severity),
+                status=str(updated.status.value if hasattr(updated.status, "value") else updated.status),
+            )
+
         return VerificationResponse(
             incident_id=updated.id,
             verified=passed,

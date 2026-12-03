@@ -206,7 +206,22 @@ class RemediationService:
         proposal.pr_number = pr.pr_number
         proposal.branch_name = pr.branch_name
         proposal.status = RemediationStatus.APPLIED
-        return self.remediation_repo.update_proposal(proposal)
+        updated_proposal = self.remediation_repo.update_proposal(proposal)
+
+        from app.services.notifier import schedule_notification
+
+        inc = self.incident_service.get_incident(updated_proposal.incident_id)
+        schedule_notification(
+            event_type="pr_ready",
+            incident_id=str(inc.id),
+            incident_number=inc.incident_number,
+            service=inc.service_name,
+            severity=str(inc.severity.value if hasattr(inc.severity, "value") else inc.severity),
+            status=str(inc.status.value if hasattr(inc.status, "value") else inc.status),
+            pr_url=updated_proposal.pr_url,
+            remediation_id=str(updated_proposal.id),
+        )
+        return updated_proposal
 
     def mark_applied(self, proposal_id: uuid.UUID) -> RemediationProposal:
         """Mark a remediation as applied and transition its incident to VERIFYING."""

@@ -28,7 +28,14 @@ def redact_secrets(text: str) -> str:
         result = pattern.sub(replacement, result)
 
     settings = get_settings()
-    exact_secrets = [settings.api_key, settings.gemini_api_key, settings.github_token, settings.secret_key]
+    exact_secrets = [
+        settings.api_key,
+        settings.gemini_api_key,
+        settings.github_token,
+        settings.secret_key,
+        settings.notify_webhook_url,
+        settings.notify_webhook_secret,
+    ]
     if settings.database_url:
         pw = urlparse(settings.database_url).password
         if pw:

@@ -158,6 +158,17 @@ class DetectionService:
                 avg_latency_ms=round(avg_latency_ms, 2),
             )
 
+        from app.services.notifier import schedule_notification
+
+        schedule_notification(
+            event_type="incident_opened",
+            incident_id=str(incident.id),
+            incident_number=incident.incident_number,
+            service=incident.service_name,
+            severity=str(incident.severity.value if hasattr(incident.severity, "value") else incident.severity),
+            status=str(incident.status.value if hasattr(incident.status, "value") else incident.status),
+        )
+
         evidence = IncidentEvidence(
             incident_id=incident.id,
             service_name=payload.service_name,

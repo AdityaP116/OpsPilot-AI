@@ -370,6 +370,7 @@ class TelemetryPoller:
         try:
             now = datetime.now(timezone.utc)
             incident = self._get_open_availability_incident(db, service_name)
+            created_incident = False
             if incident is None:
                 try:
                     incident = IncidentService(db).create_incident(
@@ -384,6 +385,7 @@ class TelemetryPoller:
                             detected_at=now,
                         )
                     )
+                    created_incident = True
                 except IntegrityError:
                     db.rollback()
                     incident = self._get_open_availability_incident(db, service_name)
@@ -406,6 +408,17 @@ class TelemetryPoller:
                         },
                     )
                 )
+                if created_incident:
+                    from app.services.notifier import schedule_notification
+
+                    schedule_notification(
+                        event_type="incident_opened",
+                        incident_id=str(incident.id),
+                        incident_number=incident.incident_number,
+                        service=incident.service_name,
+                        severity=str(incident.severity.value if hasattr(incident.severity, "value") else incident.severity),
+                        status=str(incident.status.value if hasattr(incident.status, "value") else incident.status),
+                    )
         except SQLAlchemyError as exc:
             db.rollback()
             logger.error("Database error persisting availability failure for %s: %s", service_name, exc)
