@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type {
@@ -18,6 +19,7 @@ interface Props {
   remediations: RemediationProposal[];
   postmortem: Postmortem | null;
   stage: string;
+  pastIncidents?: { id: string; incident_number: string }[];
 }
 
 function isSafeHttpUrl(url: string | null | undefined): boolean {
@@ -98,6 +100,7 @@ export default function IncidentDetailClient({
   remediations,
   postmortem,
   stage,
+  pastIncidents = [],
 }: Props) {
   const router = useRouter();
   const [tab, setTab] = useState<"overview" | "postmortem">("overview");
@@ -352,6 +355,23 @@ export default function IncidentDetailClient({
                       ) : (
                         <span style={{ color: "var(--text-muted)" }}>unverified</span>
                       )}
+                      {Array.from(
+                        new Set(
+                          (`${latestInv.root_cause_summary} ${latestInv.suggested_remediation}`.match(/\bINC-[A-Z0-9-]+\b/g) ?? [])
+                            .filter((num) => num !== incident.incident_number),
+                        ),
+                      ).map((num) => {
+                        const match = pastIncidents.find((p) => p.incident_number === num);
+                        return match ? (
+                          <Link key={num} href={`/incidents/${match.id}`} className="mono">
+                            {num}
+                          </Link>
+                        ) : (
+                          <span key={num} className="mono" style={{ color: "var(--text-muted)" }}>
+                            {num} (unverified)
+                          </span>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

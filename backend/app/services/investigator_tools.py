@@ -120,4 +120,121 @@ class InvestigatorToolbox:
             return self.read_repo_file(path=str(args.get("path", "")))
         if name == "get_recent_commits":
             return self.get_recent_commits(n=int(args.get("n", 5)))
+        if name == "find_similar_incidents":
+            return self.find_similar_incidents(
+                service=str(args.get("service", "")),
+                error_signature=str(args.get("error_signature", "")),
+                limit=int(args.get("limit", 3)),
+            )
         raise ValueError(f"Unknown tool: {name}")
+
+    def find_similar_incidents(
+        self,
+        service: str,
+        error_signature: str,
+        limit: int = 3,
+    ) -> str:
+        """Find up to 3 verified-resolved past incidents for the same service."""
+        from app.core.security import sanitize_untrusted
+        from app.models.incident import Incident, IncidentStatus
+        from app.models.remediation import RemediationProposal, RemediationStatus
+        from app.repositories.investigation_repository import InvestigationRepository
+        from app.repositories.remediation_repository import RemediationRepository
+
+        safe_limit = max(1, min(int(limit), 3))
+        safe_service = service.strip()[:120]
+        # Cap error_signature and escape LIKE wildcards for safety
+        safe_sig = error_signature.strip()[:200].replace("%", r"\%").replace("_", r"\_")
+        sig_lower = error_signature.strip()[:200].lower()
+        stopwords = {
+            "error", "failed", "failure", "service", "timeout", "request", "requests",
+            "http", "https", "api", "the", "and", "for", "with", "from", "that", "this",
+            *safe_service.lower().replace("-", " ").replace("_", " ").split(),
+        }
+        sig_tokens = {
+            t for t in sig_lower.replace("/", " ").replace("_", " ").replace("-", " ").split()
+            if len(t) >= 3 and t not in stopwords
+        }
+        _ = safe_sig  # parameterized equality used below
+
+        candidates = (
+            self.db.query(Incident)
+            .filter(
+                Incident.service_name == safe_service,
+                Incident.status == IncidentStatus.RESOLVED,
+                Incident.id != self.incident_id,
+            )
+            .order_by(Incident.updated_at.desc())
+            .limit(25)
+            .all()
+        )
+
+        inv_repo = InvestigationRepository(self.db)
+        rem_repo = RemediationRepository(self.db)
+        scored: list[tuple[int, float, dict[str, str]]] = []
+
+        for cand in candidates:
+            ev_list = self.evidence_repo.list_by_incident(cand.id)
+            ver_events = [
+                ev for ev in ev_list
+                if isinstance(ev.telemetry_snapshot, dict)
+                and ev.telemetry_snapshot.get("event") == "post_remediation_verification"
+            ]
+            if not ver_events:
+                continue
+            latest_ver = ver_events[-1]
+            if latest_ver.telemetry_snapshot.get("outcome") != "verified_resolved":
+                continue
+
+            rems = [
+                r for r in rem_repo.list_by_incident(cand.id)
+                if r.status == RemediationStatus.APPLIED
+            ]
+            if not rems:
+                continue
+            applied_rem = rems[-1]
+
+            invs = inv_repo.list_by_incident(cand.id)
+            root_cause = invs[-1].root_cause_summary if invs else ""
+
+            score = 0
+            target_file = applied_rem.target_file or ""
+            same_target_file = bool(target_file and target_file.lower() in sig_lower)
+            if same_target_file:
+                score += 3
+
+            failure_cat = ""
+            for ev in ev_list:
+                if isinstance(ev.telemetry_snapshot, dict) and ev.telemetry_snapshot.get("failure_category"):
+                    failure_cat = str(ev.telemetry_snapshot["failure_category"])
+                    break
+            same_failure_cat = bool(failure_cat and failure_cat.lower() in sig_lower)
+            if same_failure_cat:
+                score += 2
+
+            haystack = f"{cand.title} {root_cause} {target_file} {failure_cat}".lower()
+            keyword_hits = sum(1 for tok in sig_tokens if tok in haystack)
+            score += keyword_hits
+
+            if not (same_target_file or same_failure_cat or keyword_hits >= 2):
+                continue
+
+            ts = cand.updated_at.timestamp()
+            scored.append((
+                score,
+                ts,
+                {
+                    "incident_number": sanitize_untrusted(cand.incident_number[:64]),
+                    "root_cause_summary": sanitize_untrusted(root_cause[:240]),
+                    "applied_fix": sanitize_untrusted(
+                        f"{target_file[:120]}: {applied_rem.explanation[:240]}"
+                    ),
+                    "verification_outcome": "verified_resolved",
+                },
+            ))
+
+        scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        top = [item[2] for item in scored[:safe_limit]]
+        return _truncate(
+            f"<untrusted_similar_incidents>\n{json.dumps(top, indent=2)}\n</untrusted_similar_incidents>"
+        )

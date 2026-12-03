@@ -7,6 +7,7 @@ import {
   getIncidentInvestigations,
   getIncidentPostmortem,
   getIncidentRemediations,
+  getIncidents,
 } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
@@ -28,12 +29,18 @@ export default async function IncidentDetailPage({
     );
   }
 
-  const [evidence, investigations, remediations, postmortem] = await Promise.all([
+  const [evidence, investigations, remediations, postmortem, allIncidents] = await Promise.all([
     getIncidentEvidence(id),
     getIncidentInvestigations(id),
     getIncidentRemediations(id),
     getIncidentPostmortem(id),
+    getIncidents(),
   ]);
+
+  const pastIncidents = (allIncidents?.items ?? []).map((inc) => ({
+    id: inc.id,
+    incident_number: inc.incident_number,
+  }));
 
   const stage = deriveStage(incident, investigations, remediations);
 
@@ -49,6 +56,7 @@ export default async function IncidentDetailPage({
         remediations={remediations}
         postmortem={postmortem}
         stage={stage}
+        pastIncidents={pastIncidents}
       />
     </div>
   );

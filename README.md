@@ -271,6 +271,7 @@ The OpsPilot AI dashboard has no user login; whoever can reach it can approve fi
 
 | Integration | Status | Notes |
 |---|---|---|
+| **Past incidents** (`find_similar_incidents`) | `MOCK ONLY` / `NOT VERIFIED LIVE` | Read-only investigator tool matching verified-resolved incidents by service, applied `target_file`, `failure_category`, or >=2 distinctive keywords. Repeat-fault test uses a scripted fake model (`MOCK ONLY`). |
 | **n8n** | `MOCK ONLY` | Non-blocking webhook notifier (`NOTIFY_WEBHOOK_URL`, optional `NOTIFY_WEBHOOK_SECRET` HMAC-SHA256 + `X-OpsPilot-Timestamp`) for `incident_opened`, `pr_ready`, `verified_resolved`, and `verification_failed`. Example workflow in [`docs/n8n-workflow.json`](docs/n8n-workflow.json) is `NOT VERIFIED` until imported into n8n and **does not verify `X-OpsPilot-Signature` / `X-OpsPilot-Timestamp`**. Limitations: in-memory deduplication resets on restart, and daemon-thread notifications can be lost at shutdown. |
 | **Keploy** | `Not implemented` | Deferred. |
 | **Olostep** | `Not implemented` | Deferred. |
