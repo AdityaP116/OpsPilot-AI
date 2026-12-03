@@ -1,12 +1,15 @@
 """Pull-based structured log ingestion service for OpsPilot AI."""
 
 import ipaddress
+import socket
 import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
 
 from app.core.exceptions import AppException
 from app.core.security import redact_secrets
@@ -27,19 +30,38 @@ class LogIngestionService:
         self.timeout_seconds = timeout_seconds
 
     def _validate_logs_url(self, logs_url: str) -> None:
-        """Reject non-HTTP(S) schemes and private/loopback/link-local hosts (SSRF defense)."""
+        """Allow configured TELEMETRY_TARGETS (scheme+host+port); block userinfo and private/loopback IPs."""
         parsed = urlparse(logs_url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise AppException(message="Invalid logs_url scheme or host.", status_code=400)
+        if parsed.username or parsed.password:
+            raise AppException(message="Userinfo not allowed in logs_url.", status_code=400)
+
         host = parsed.hostname.lower()
-        if host in {"localhost"}:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+        allowed_targets = set()
+        for target_url in get_settings().parsed_telemetry_targets.values():
+            tp = urlparse(target_url)
+            if tp.hostname:
+                t_port = tp.port or (443 if tp.scheme == "https" else 80)
+                allowed_targets.add((tp.scheme, tp.hostname.lower(), t_port))
+
+        if (parsed.scheme, host, port) in allowed_targets:
+            return
+
+        if host == "localhost":
             raise AppException(message="Loopback host not allowed in logs_url.", status_code=400)
         try:
-            ip = ipaddress.ip_address(host)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-                raise AppException(message="Private or loopback IP not allowed in logs_url.", status_code=400)
-        except ValueError:
-            pass
+            infos = socket.getaddrinfo(host, port)
+            for info in infos:
+                ip = ipaddress.ip_address(info[4][0])
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                    raise AppException(message="Private or loopback IP not allowed in logs_url.", status_code=400)
+        except AppException:
+            raise
+        except OSError:
+            raise AppException(message="Could not resolve logs_url host.", status_code=400)
 
     def _fetch_logs(self, logs_url: str, limit: int) -> list[dict]:
         """Fetch logs from the monitored service's /admin/logs endpoint without redirects."""

@@ -93,9 +93,15 @@ def check_github() -> tuple[bool, str]:
     base_url = f"https://api.github.com/repos/{s.github_repo}"
     try:
         with httpx.Client(timeout=10.0, headers=headers) as client:
+            user_resp = client.get("https://api.github.com/user")
+            if user_resp.status_code != 200:
+                msg = user_resp.json().get("message", "")
+                return False, f"GET /user returned {user_resp.status_code} ({msg})"
+
             repo_resp = client.get(base_url)
             if repo_resp.status_code != 200:
-                return False, f"Repo GET returned {repo_resp.status_code}"
+                msg = repo_resp.json().get("message", "")
+                return False, f"GET /repos/{s.github_repo} returned {repo_resp.status_code} ({msg})"
             perms = repo_resp.json().get("permissions")
             perm_note = f"permissions={perms}" if perms else "permissions=not verifiable"
 
@@ -115,7 +121,7 @@ def check_github() -> tuple[bool, str]:
 def check_services_health() -> tuple[bool, str]:
     """Check payment_api (:8001) and backend (:8000) /health endpoints."""
     try:
-        with httpx.Client(timeout=5.0) as client:
+        with httpx.Client(timeout=5.0, trust_env=False) as client:
             p = client.get("http://127.0.0.1:8001/health")
             b = client.get("http://127.0.0.1:8000/health")
         if p.status_code != 200 or b.status_code != 200:
@@ -128,7 +134,7 @@ def check_services_health() -> tuple[bool, str]:
 def check_api_key_enforcement() -> tuple[bool, str]:
     """Confirm backend rejects unauthenticated write requests with 401/403."""
     try:
-        with httpx.Client(timeout=5.0) as client:
+        with httpx.Client(timeout=5.0, trust_env=False) as client:
             resp = client.post(
                 "http://127.0.0.1:8000/api/v1/detection/evaluate",
                 json={"service_name": "preflight-check", "samples": []},

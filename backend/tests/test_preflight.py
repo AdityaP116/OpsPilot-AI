@@ -54,3 +54,14 @@ def test_run_all_returns_nonzero_on_failure() -> None:
         patch("scripts.preflight.check_api_key_enforcement", return_value=(True, "ok")),
     ):
         assert preflight.run_all() == 1
+
+
+def test_check_services_health_uses_trust_env_false() -> None:
+    """check_services_health bypasses proxy env vars via trust_env=False."""
+    with patch("scripts.preflight.httpx.Client") as mock_client:
+        mock_client.return_value.__enter__.return_value.get.return_value = type(
+            "R", (), {"status_code": 200}
+        )()
+        ok, _ = preflight.check_services_health()
+    assert ok is True
+    assert mock_client.call_args.kwargs.get("trust_env") is False

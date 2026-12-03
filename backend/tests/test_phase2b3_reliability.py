@@ -142,6 +142,7 @@ def test_alembic_migrations_upgrade_and_downgrade_sqlite(tmp_path: Path, monkeyp
     backend_dir = Path(__file__).resolve().parents[1]
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "migrations"))
+    cfg.set_main_option("version_path_separator", "os")
 
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "0004_unique_open_incident")

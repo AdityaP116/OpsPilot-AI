@@ -45,7 +45,7 @@ class InvalidStateTransitionException(AppException):
     def __init__(self, message: str = "Invalid state transition", details: Any = None) -> None:
         super().__init__(
             message=message,
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
             details=details,
         )
 
@@ -65,7 +65,7 @@ def register_exception_handlers(app: FastAPI, debug: bool = False) -> None:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
             content={"detail": "Validation error", "errors": exc.errors()},
         )
 

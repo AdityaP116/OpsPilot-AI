@@ -177,8 +177,10 @@ def test_sec05_diff_content_scan_and_toctou_hash_mismatch(
     assert approve_resp.status_code == 409
 
 
-def test_sec07_ssrf_logs_url_rejected(client: TestClient) -> None:
-    """SEC-07: Private/loopback/metadata/file URLs are rejected in ingest-logs."""
+def test_sec07_ssrf_logs_url_rejected_and_allowlisted_target_permitted(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SEC-07: Non-allowlisted private/loopback/metadata/file/userinfo URLs are rejected; TELEMETRY_TARGETS permitted."""
     inc = client.post(
         "/api/v1/webhooks/incidents",
         json={
@@ -193,6 +195,7 @@ def test_sec07_ssrf_logs_url_rejected(client: TestClient) -> None:
         "http://169.254.169.254/latest/meta-data/",
         "http://127.0.0.1:8001/admin/logs",
         "http://localhost:8001/admin/logs",
+        "http://user:pass@127.0.0.1:8001/admin/logs",
         "file:///etc/passwd",
     ]:
         resp = client.post(
@@ -200,6 +203,31 @@ def test_sec07_ssrf_logs_url_rejected(client: TestClient) -> None:
             params={"logs_url": bad_url},
         )
         assert resp.status_code == 400
+
+    # Allowlisted target in TELEMETRY_TARGETS is permitted
+    monkeypatch.setenv("TELEMETRY_TARGETS", "payment-api=http://127.0.0.1:8001/metrics")
+    get_settings.cache_clear()
+    try:
+        with patch(
+            "app.services.log_ingestion_service.httpx.Client"
+        ) as mock_client_cls:
+            mock_resp = type(
+                "R",
+                (),
+                {
+                    "content": b'{"logs": []}',
+                    "raise_for_status": lambda self: None,
+                    "json": lambda self: {"logs": []},
+                },
+            )()
+            mock_client_cls.return_value.__enter__.return_value.get.return_value = mock_resp
+            ok_resp = client.post(
+                f"/api/v1/incidents/{inc['id']}/ingest-logs",
+                params={"logs_url": "http://127.0.0.1:8001/admin/logs"},
+            )
+        assert ok_resp.status_code == 200
+    finally:
+        get_settings.cache_clear()
 
 
 def test_sec09_read_endpoints_require_api_key_outside_dev(
