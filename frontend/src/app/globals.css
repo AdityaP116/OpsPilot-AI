@@ -17,6 +17,7 @@
   --diff-rem-fg: #911B12;
 
   --highlight-bg: #DBEAFE;
+  --btn-primary-fg: #FFFFFF;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -39,6 +40,7 @@
     --diff-rem-fg: #F59B94;
 
     --highlight-bg: #1E3354;
+    --btn-primary-fg: #14171A;
   }
 }
 
@@ -61,6 +63,7 @@
   --diff-rem-fg: #F59B94;
 
   --highlight-bg: #1E3354;
+  --btn-primary-fg: #14171A;
 }
 
 * {
@@ -153,7 +156,7 @@ select:focus-visible,
 .btn-primary {
   background-color: var(--state-active);
   border-color: var(--state-active);
-  color: #FFFFFF;
+  color: var(--btn-primary-fg);
 }
 
 .btn-primary:hover:not(:disabled) {

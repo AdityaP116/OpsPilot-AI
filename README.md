@@ -263,6 +263,10 @@ cd backend
 
 ---
 
+## Security Note
+
+The OpsPilot AI dashboard has no user login; whoever can reach it can approve fixes, so it is intended for local/demo use only.
+
 ## Sponsor Integrations
 
 | Integration | Status | Notes |

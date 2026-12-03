@@ -167,7 +167,11 @@ export default function IncidentDetailClient({
     setApprovingId(proposalId);
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/remediations/${proposalId}/approve`, { method: "POST" });
+      const res = await fetch(`/api/remediations/${proposalId}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         if (res.status === 409) {
@@ -337,16 +341,18 @@ export default function IncidentDetailClient({
                     <p>
                       <strong>Suggested remediation:</strong> {latestInv.suggested_remediation || "not available"}
                     </p>
-                    {evidence.length > 0 && (
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-                        <span style={{ color: "var(--text-muted)" }}>Citations:</span>
-                        {evidence.map((ev, idx) => (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+                      <span style={{ color: "var(--text-muted)" }}>Citations:</span>
+                      {evidence.length > 0 ? (
+                        evidence.map((ev, idx) => (
                           <a key={ev.id} href={`#evidence-${ev.id}`} className="mono">
                             Evidence #{idx + 1}
                           </a>
-                        ))}
-                      </div>
-                    )}
+                        ))
+                      ) : (
+                        <span style={{ color: "var(--text-muted)" }}>unverified</span>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -506,18 +512,18 @@ export default function IncidentDetailClient({
                 ) : (
                   <div className="panel-nested">
                     <div style={{ marginBottom: "0.5rem", fontWeight: 700 }}>
-                      Error rate: before vs after fix
+                      Error rate (%) — before vs after fix
                     </div>
                     <svg
                       width="100%"
-                      height="90"
-                      viewBox="0 0 400 90"
+                      height="100"
+                      viewBox="0 0 400 100"
                       role="img"
                       aria-label={`Error rate before fix ${beforeErr ?? "not available"} percent, after fix ${afterErr ?? "not available"} percent`}
                     >
-                      <line x1="200" y1="6" x2="200" y2="84" stroke="var(--text-muted)" strokeDasharray="3 3" />
+                      <line x1="200" y1="6" x2="200" y2="92" stroke="var(--text-muted)" strokeDasharray="3 3" />
                       <text x="204" y="14" fontSize="10" fill="var(--text-muted)">
-                        Fix applied
+                        Fix applied ({verEv?.created_at ? formatTs(verEv.created_at) : "not available"})
                       </text>
                       <rect
                         x="20"
@@ -538,6 +544,9 @@ export default function IncidentDetailClient({
                       />
                       <text x="220" y="58" fontSize="11" fill="var(--text-primary)">
                         After: {afterErr ?? "not available"}%
+                      </text>
+                      <text x="20" y="84" fontSize="10" fill="var(--text-muted)">
+                        Axis: 0% to 100% error rate
                       </text>
                     </svg>
                   </div>
