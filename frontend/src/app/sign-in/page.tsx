@@ -43,7 +43,9 @@ export default function SignInPage() {
     setBusy(true);
     setErrorMsg(null);
     try {
-      await authClient.signIn.social({ provider, callbackURL: "/" });
+      const callbackURL =
+        typeof window !== "undefined" ? `${window.location.origin}/` : "/";
+      await authClient.signIn.social({ provider, callbackURL });
     } catch {
       setErrorMsg("Unable to start social sign-in.");
       setBusy(false);
