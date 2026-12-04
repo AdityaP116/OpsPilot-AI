@@ -103,3 +103,21 @@ def test_demo_start_validation_bounds(client):
         json={"fault_type": "http_500", "error_rate": 1.5, "duration_seconds": 9999},
     )
     assert res.status_code == 422
+
+
+def test_docs_disabled_in_production_and_enabled_in_development(monkeypatch):
+    from app.main import create_app
+
+    monkeypatch.setenv("APP_ENV", "development")
+    get_settings.cache_clear()
+    dev_app = create_app()
+    assert dev_app.docs_url == "/docs"
+    assert dev_app.redoc_url == "/redoc"
+    assert dev_app.openapi_url == "/openapi.json"
+
+    monkeypatch.setenv("APP_ENV", "production")
+    get_settings.cache_clear()
+    prod_app = create_app()
+    assert prod_app.docs_url is None
+    assert prod_app.redoc_url is None
+    assert prod_app.openapi_url is None

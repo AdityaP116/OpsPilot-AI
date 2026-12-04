@@ -135,6 +135,9 @@ Open `http://localhost:3000`.
 | `API_BASE_URL` | Backend URL (default `http://127.0.0.1:8000`) | No |
 | `API_KEY` | Server-side API key matching `backend/.env` | If backend `API_KEY` is set |
 | `ALLOWED_ORIGINS` | Comma-separated allowed `Origin` values for `POST /api/remediations/[id]/approve` | No |
+| `NEON_AUTH_BASE_URL` | Neon Managed Better Auth URL from Neon Console | Yes (for dashboard auth) |
+| `NEON_AUTH_COOKIE_SECRET` | Cookie signing secret (>= 32 chars; required at `next build` time) | Yes (for dashboard auth) |
+| `ALLOWED_USERS` | Comma-separated verified emails/usernames allowed to view dashboard & approve fixes | Yes (for dashboard auth) |
 
 ## Testing & Verification
 
@@ -153,7 +156,13 @@ cd frontend; npm run build; npm run lint; node scripts/check-contrast.mjs
 
 - **Fail-Closed API Auth:** When `API_KEY` is set, all non-allowlisted backend routes require `X-API-Key` regardless of `APP_ENV`.
 - **Server-Side Key Isolation:** `frontend/src/lib/api.ts` imports `"server-only"`; `X-API-Key` is never exposed to browser code.
-- **Dashboard Access:** The OpsPilot AI dashboard has no user login; whoever can reach it can approve fixes, so it is intended for local/demo use only.
+- **Dashboard Access:** Protected by Neon Managed Better Auth (`@neondatabase/auth` `0.7.0-beta` — pre-1.0 beta package, `middleware.ts`, `/sign-in`, `/api/auth/[...path]`) plus `ALLOWED_USERS` allowlist on every server-side fetch, server page, `/api/demo/[action]`, and `/api/remediations/[id]/approve` (`NOT VERIFIED` live against a real Neon Console URL). Auth state lives in Postgres `neon_auth` schema and is not managed or dropped by Alembic.
+  - **Pre-deployment requirement:** Upgrade to **Next.js 16** (which also moves `middleware.ts` to `proxy.ts`) together with a `@neondatabase/auth` release depending on `better-auth >= 1.7.7`, and in the **Neon Console Auth settings** confirm **Magic Link and social/OAuth providers are disabled** before public deployment.
+  - **Open `npm audit` items (7 total: 1 critical, 4 high, 1 moderate, 1 low):**
+    - `better-auth` (`GHSA-965c-763c-88jm`, critical, fixed in `better-auth 1.7.7`): this app does not host a `better-auth` server and uses email/password only, so the vulnerable path is not reachable through the frontend dependency; the Neon-hosted service's patch level and its Magic Link / social-provider configuration are `NOT VERIFIED`.
+    - `@better-auth/drizzle-adapter` (`GHSA-44jh-23m7-hpcf`, transitive via `@neondatabase/auth`), `postcss` (`GHSA-qx2v-qp2m-jg93`, `GHSA-6g55-p6wh-862q`, `GHSA-fxqj-rqcc-2cmp`, `GHSA-r28c-9q8g-f849`; transitive via `next@15.5.29`), and `zod` (`GHSA-mrhx-c7xc-m3w5`; transitive via `@neondatabase/auth`).
+  - **Post-deploy smoke test:** (1) Unauthenticated `GET /` redirects to `/sign-in` and `POST /api/remediations/<id>/approve` returns `401`. (2) Logged-in user not in `ALLOWED_USERS` receives `403`.
+  - **Limitation:** The dashboard login path has not been tested end to end with the real session cookie until the frontend env variables are set (`NOT VERIFIED`).
 - **Untrusted Content:** Logs, diffs, evidence, and postmortems are rendered as plain text / structured React nodes (no `dangerouslySetInnerHTML`, `javascript:` URLs blocked).
 
 ## Sponsor Integrations

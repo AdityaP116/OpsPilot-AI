@@ -1,9 +1,15 @@
+import { redirect } from "next/navigation";
 import IncidentListClient from "@/components/IncidentListClient";
 import { getIncidents } from "@/lib/api";
+import { requireAuthorizedUser } from "@/lib/auth/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
+  const authCheck = await requireAuthorizedUser();
+  if (!authCheck.ok) {
+    redirect("/sign-in");
+  }
   const data = await getIncidents();
 
   if (data === null) {
