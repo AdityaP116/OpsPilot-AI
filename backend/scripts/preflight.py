@@ -67,18 +67,33 @@ def check_db_and_alembic() -> tuple[bool, str]:
 
 
 def check_gemini() -> tuple[bool, str]:
-    """Run one minimal Gemini API call."""
+    """Run up to 3 Gemini API attempts with backoff and report sanitized status."""
+    import re
+    import time
+    from app.core.security import redact_secrets
+
     s = get_settings()
     if not s.gemini_api_key:
-        return False, "GEMINI_API_KEY not set"
-    try:
-        client = genai.Client(api_key=s.gemini_api_key)
-        resp = client.models.generate_content(model=s.gemini_model, contents="Reply with OK.")
-        if not getattr(resp, "text", None):
-            return False, "Empty response from Gemini"
-        return True, f"Gemini {s.gemini_model} responded"
-    except Exception as exc:
-        return False, f"Gemini failed ({type(exc).__name__})"
+        return False, f"model={s.gemini_model}: GEMINI_API_KEY not set (0/3 attempts succeeded)"
+
+    last_detail = ""
+    for attempt in range(3):
+        try:
+            client = genai.Client(api_key=s.gemini_api_key)
+            resp = client.models.generate_content(model=s.gemini_model, contents="Reply with OK.")
+            if getattr(resp, "text", None):
+                return True, f"model={s.gemini_model}: responded ({attempt + 1}/3 attempts, 1 succeeded)"
+            last_detail = "Empty response from Gemini"
+        except Exception as exc:
+            status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+            raw_msg = getattr(exc, "message", None) or str(exc)
+            sanitized = redact_secrets(re.sub(r"\?[^\s'\"]+", "", str(raw_msg)))[:200]
+            status_str = f"HTTP {status_code}" if status_code is not None else type(exc).__name__
+            last_detail = f"{status_str}: {sanitized}"
+        if attempt < 2:
+            time.sleep(0.5 * (2 ** attempt))
+
+    return False, f"model={s.gemini_model}: {last_detail} (0/3 attempts succeeded)"
 
 
 def check_github() -> tuple[bool, str]:
