@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { requireAuthorizedUser } from "@/lib/auth/server";
 
 function getAllowedOrigins(): Set<string> {
   const origins = new Set<string>();
@@ -38,11 +37,6 @@ export async function POST(
       { detail: "Unsupported Media Type: application/json required." },
       { status: 415 }
     );
-  }
-
-  const authCheck = await requireAuthorizedUser();
-  if (!authCheck.ok) {
-    return NextResponse.json({ detail: authCheck.detail }, { status: authCheck.status });
   }
 
   const { id } = await params;

@@ -1,8 +1,5 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import IncidentDetailClient from "@/components/IncidentDetailClient";
-import NotAuthorized from "@/components/NotAuthorized";
-import { requireAuthorizedUser } from "@/lib/auth/server";
 import {
   deriveStage,
   getIncident,
@@ -20,13 +17,6 @@ export default async function IncidentDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const authCheck = await requireAuthorizedUser();
-  if (!authCheck.ok) {
-    if (authCheck.status === 401) {
-      redirect("/sign-in");
-    }
-    return <NotAuthorized userId={authCheck.userId} reason={authCheck.detail} />;
-  }
   const { id } = await params;
   const incident = await getIncident(id);
 

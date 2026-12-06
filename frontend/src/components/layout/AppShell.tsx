@@ -32,8 +32,10 @@ export default function AppShell({
       {/* Desktop Sidebar */}
       <aside className="hidden w-56 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] md:flex">
         <div className="flex h-14 items-center border-b border-[var(--border-subtle)] px-4">
-          <Link href="/" className="text-base font-bold tracking-tight text-[var(--text-primary)]">
-            OpsPilot AI
+          <Link href="/" className="flex items-center gap-2.5 text-base font-bold tracking-tight text-[var(--text-primary)] no-underline">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.jpg" alt="OpsPilot AI logo" width={28} height={28} className="rounded" />
+            <span>OpsPilot AI</span>
           </Link>
         </div>
         <nav aria-label="Sidebar" className="flex flex-1 flex-col gap-1 p-3">
@@ -71,9 +73,11 @@ export default function AppShell({
             >
               {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
-            <span className="text-sm font-bold text-[var(--text-primary)] md:hidden">
-              OpsPilot AI
-            </span>
+            <Link href="/" className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)] no-underline md:hidden">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/logo.jpg" alt="OpsPilot AI logo" width={24} height={24} className="rounded" />
+              <span>OpsPilot AI</span>
+            </Link>
           </div>
           <ThemeToggle initialTheme={initialTheme} />
         </header>

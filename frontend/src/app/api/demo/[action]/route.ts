@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { requireAuthorizedUser } from "@/lib/auth/server";
 
 const ALLOWED_POST_ACTIONS = new Set(["start", "stop", "reset"]);
 
@@ -25,10 +24,6 @@ export async function GET(
   _req: Request,
   { params }: { params: Promise<{ action: string }> }
 ) {
-  const authCheck = await requireAuthorizedUser();
-  if (!authCheck.ok) {
-    return NextResponse.json({ detail: authCheck.detail }, { status: authCheck.status });
-  }
   const { action } = await params;
   if (action !== "status" && action !== "incidents") {
     return NextResponse.json({ detail: "Not found" }, { status: 404 });
@@ -75,11 +70,6 @@ export async function POST(
       { detail: "Unsupported Media Type: application/json required." },
       { status: 415 }
     );
-  }
-
-  const authCheck = await requireAuthorizedUser();
-  if (!authCheck.ok) {
-    return NextResponse.json({ detail: authCheck.detail }, { status: authCheck.status });
   }
 
   const { action } = await params;
