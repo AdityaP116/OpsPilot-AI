@@ -15,7 +15,7 @@
   <p>
     <a href="https://ops-pilot-a.vercel.app"><strong>Live Frontend (Vercel)</strong></a>
     &nbsp;&bull;&nbsp;
-    <a href="https://opspilot-ai-yili.onrender.com/health"><strong>Backend API (Render)</strong></a>
+    <a href="https://opspilot-ai-kk5g.onrender.com/health"><strong>Backend API (Render)</strong></a>
     &nbsp;&bull;&nbsp;
     <a href="docs/LIVE_RUN_REPORT.md"><strong>Live Run Report</strong></a>
   </p>
@@ -150,7 +150,7 @@ Open `http://localhost:3000`.
 
 | Variable | Description | Required |
 |---|---|---|
-| `API_BASE_URL` | Backend URL (`http://127.0.0.1:8000` or `https://opspilot-ai-yili.onrender.com`) | Yes |
+| `API_BASE_URL` | Backend URL (`http://127.0.0.1:8000` or `https://opspilot-ai-kk5g.onrender.com`) | Yes |
 | `API_KEY` | Server-side API key matching backend `API_KEY` | If backend `API_KEY` is set |
 | `DASHBOARD_BASE_URL` | Frontend URL (`http://localhost:3000` or `https://ops-pilot-a.vercel.app`) | Yes |
 | `ALLOWED_ORIGINS` | Comma-separated allowed `Origin` values for `POST` route handlers | Yes |
