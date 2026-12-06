@@ -1,23 +1,8 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
-import { Atkinson_Hyperlegible, JetBrains_Mono } from "next/font/google";
 import AppShell from "@/components/layout/AppShell";
 import QueryProvider from "@/components/QueryProvider";
 import "./globals.css";
-
-const atkinson = Atkinson_Hyperlegible({
-  subsets: ["latin"],
-  weight: ["400", "700"],
-  variable: "--font-sans",
-  display: "swap",
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
-  variable: "--font-mono",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "OpsPilot AI — Incident Console",
@@ -30,11 +15,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const initialTheme = rawTheme === "light" || rawTheme === "dark" ? rawTheme : null;
 
   return (
-    <html
-      lang="en"
-      className={`${atkinson.variable} ${jetbrainsMono.variable}`}
-      data-theme={initialTheme ?? undefined}
-    >
+    <html lang="en" data-theme={initialTheme ?? undefined}>
       <body>
         <QueryProvider>
           <AppShell initialTheme={initialTheme}>{children}</AppShell>
