@@ -9,7 +9,6 @@
     "lint": "next lint"
   },
   "dependencies": {
-    "@neondatabase/auth": "^0.7.0-beta",
     "@tailwindcss/postcss": "^4.3.5",
     "@tanstack/react-query": "^5.108.6",
     "clsx": "^2.1.1",
@@ -24,8 +23,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@neon/config": "^1.14.17",
-    "@neon/env": "^2.1.20",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
