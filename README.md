@@ -2,6 +2,7 @@
 
 Autonomous on-call incident response console: watch telemetry, investigate root causes with bounded evidence citations, propose validated code fixes, and verify recovery after human approval.
 
+![CI](https://github.com/AdityaP116/OpsPilot-AI/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11+-blue)
 ![FastAPI](https://img.shields.io/badge/fastapi-0.115+-009688)
 ![Next.js](https://img.shields.io/badge/next.js-15-black)

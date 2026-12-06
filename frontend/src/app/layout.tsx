@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { Atkinson_Hyperlegible, JetBrains_Mono } from "next/font/google";
-import Link from "next/link";
-import ThemeToggle from "@/components/ThemeToggle";
+import AppShell from "@/components/layout/AppShell";
+import QueryProvider from "@/components/QueryProvider";
 import "./globals.css";
 
 const atkinson = Atkinson_Hyperlegible({
@@ -36,19 +36,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       data-theme={initialTheme ?? undefined}
     >
       <body>
-        <header className="site-header">
-          <div style={{ display: "flex", alignItems: "center", gap: "1.25rem" }}>
-            <Link href="/" className="site-brand">
-              OpsPilot AI
-            </Link>
-            <nav aria-label="Primary" style={{ display: "flex", gap: "1rem" }}>
-              <Link href="/">Incidents</Link>
-              <Link href="/demo">Demo Controls</Link>
-            </nav>
-          </div>
-          <ThemeToggle initialTheme={initialTheme} />
-        </header>
-        <main className="site-main">{children}</main>
+        <QueryProvider>
+          <AppShell initialTheme={initialTheme}>{children}</AppShell>
+        </QueryProvider>
       </body>
     </html>
   );

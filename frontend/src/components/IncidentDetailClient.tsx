@@ -11,6 +11,7 @@ import type {
   RemediationProposal,
 } from "@/lib/api";
 import { SeverityIndicator, StatusBadge } from "@/components/StatusMarkers";
+import VerificationChart from "@/components/incidents/VerificationChart";
 
 interface Props {
   incident: Incident;
@@ -533,72 +534,13 @@ export default function IncidentDetailClient({
             </button>
             {expanded.verified && (
               <div className="timeline-body">
-                {beforeErr === null && afterErr === null ? (
-                  <p style={{ margin: 0, color: "var(--text-muted)" }}>
-                    Post-remediation verification metrics are not available yet.
-                  </p>
-                ) : (
-                  <div className="panel-nested">
-                    <div style={{ marginBottom: "0.5rem", fontWeight: 700 }}>
-                      Before vs after fix (error rate % &amp; avg latency ms)
-                    </div>
-                    <svg
-                      width="100%"
-                      height="150"
-                      viewBox="0 0 400 150"
-                      role="img"
-                      aria-label={`Error rate before ${beforeErr ?? "not available"}%, after ${afterErr ?? "not available"}%; Latency before ${beforeLat ?? "not available"} ms, after ${afterLat ?? "not available"} ms`}
-                    >
-                      <line x1="200" y1="6" x2="200" y2="140" stroke="var(--text-muted)" strokeDasharray="3 3" />
-                      <text x="204" y="14" fontSize="10" fill="var(--text-muted)">
-                        Fix applied ({verEv?.created_at ? formatTs(verEv.created_at) : "not available"})
-                      </text>
-                      <rect
-                        x="20"
-                        y="26"
-                        width={Math.min(160, Math.max(4, (beforeErr ?? 0) * 1.6))}
-                        height="16"
-                        fill="var(--state-failed)"
-                      />
-                      <text x="20" y="54" fontSize="11" fill="var(--text-primary)">
-                        Error rate before: {beforeErr ?? "not available"}%
-                      </text>
-                      <rect
-                        x="220"
-                        y="26"
-                        width={Math.min(160, Math.max(4, (afterErr ?? 0) * 1.6))}
-                        height="16"
-                        fill="var(--state-resolved)"
-                      />
-                      <text x="220" y="54" fontSize="11" fill="var(--text-primary)">
-                        Error rate after: {afterErr ?? "not available"}%
-                      </text>
-                      <rect
-                        x="20"
-                        y="72"
-                        width={Math.min(160, Math.max(4, (beforeLat ?? 0) / 15))}
-                        height="16"
-                        fill="var(--state-warning)"
-                      />
-                      <text x="20" y="100" fontSize="11" fill="var(--text-primary)">
-                        Latency before: {beforeLat ?? "not available"} ms
-                      </text>
-                      <rect
-                        x="220"
-                        y="72"
-                        width={Math.min(160, Math.max(4, (afterLat ?? 0) / 15))}
-                        height="16"
-                        fill="var(--state-active)"
-                      />
-                      <text x="220" y="100" fontSize="11" fill="var(--text-primary)">
-                        Latency after: {afterLat ?? "not available"} ms
-                      </text>
-                      <text x="20" y="130" fontSize="10" fill="var(--text-muted)">
-                        Axes: error rate (0–100%), avg latency (ms)
-                      </text>
-                    </svg>
-                  </div>
-                )}
+                <VerificationChart
+                  beforeErr={beforeErr}
+                  afterErr={afterErr}
+                  beforeLat={beforeLat}
+                  afterLat={afterLat}
+                  appliedLabel={verEv?.created_at ? formatTs(verEv.created_at) : "not available"}
+                />
               </div>
             )}
           </section>

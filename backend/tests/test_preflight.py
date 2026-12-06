@@ -20,12 +20,19 @@ def test_check_env_vars_missing(monkeypatch: pytest.MonkeyPatch) -> None:
         get_settings.cache_clear()
 
 
-def test_check_dns_failure() -> None:
+def test_check_dns_failure(monkeypatch) -> None:
     """check_dns fails cleanly on socket.gaierror."""
-    with patch("scripts.preflight.socket.getaddrinfo", side_effect=OSError("dns fail")):
-        ok, msg = preflight.check_dns()
-    assert ok is False
-    assert "DNS resolution failed" in msg
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@db.example.com/neondb")
+    get_settings.cache_clear()
+    try:
+        with patch("scripts.preflight.socket.getaddrinfo", side_effect=OSError("dns fail")):
+            ok, msg = preflight.check_dns()
+        assert ok is False
+        assert "DNS resolution failed" in msg
+    finally:
+        get_settings.cache_clear()
 
 
 def test_check_gemini_empty_response(monkeypatch: pytest.MonkeyPatch) -> None:

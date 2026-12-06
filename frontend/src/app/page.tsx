@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
-import IncidentListClient from "@/components/IncidentListClient";
+import OverviewClient from "@/components/dashboard/OverviewClient";
 import NotAuthorized from "@/components/NotAuthorized";
+import { ErrorState } from "@/components/ui/primitives";
 import { getIncidents } from "@/lib/api";
 import { requireAuthorizedUser } from "@/lib/auth/server";
 
@@ -18,14 +19,9 @@ export default async function HomePage() {
 
   if (data === null) {
     return (
-      <div className="panel" style={{ padding: "1.5rem", borderColor: "var(--state-failed)" }}>
-        <h1 style={{ marginTop: 0 }}>Incidents</h1>
-        <p style={{ color: "var(--state-failed)", marginBottom: 0 }}>
-          Unable to reach the OpsPilot backend. Ensure the FastAPI server is running on port 8000.
-        </p>
-      </div>
+      <ErrorState message="Unable to reach the OpsPilot backend. Ensure the FastAPI server is running on port 8000." />
     );
   }
 
-  return <IncidentListClient items={data.items} total={data.total} />;
+  return <OverviewClient items={data.items} total={data.total} />;
 }
