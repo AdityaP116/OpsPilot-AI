@@ -1,12 +1,16 @@
 # OpsPilot AI
 
-Autonomous on-call incident response console: watch telemetry, investigate root causes with bounded evidence citations, propose validated code fixes, and verify recovery after human approval.
+Autonomous AI SRE & on-call incident response platform: **Watch → Detect → Investigate → Identify Root Cause → Propose Fix → Human Approval → Verify Recovery**.
 
-![CI](https://github.com/AdityaP116/OpsPilot-AI/actions/workflows/ci.yml/badge.svg)
+[![CI](https://github.com/AdityaP116/OpsPilot-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/AdityaP116/OpsPilot-AI/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11+-blue)
 ![FastAPI](https://img.shields.io/badge/fastapi-0.115+-009688)
 ![Next.js](https://img.shields.io/badge/next.js-15-black)
-![Status](https://img.shields.io/badge/status-in%20development-orange)
+
+- **Frontend (Vercel):** `https://ops-pilot-a.vercel.app`
+- **Backend (Render):** `https://opspilot-ai-yili.onrender.com`
+
+---
 
 ## Table of Contents
 
@@ -14,11 +18,14 @@ Autonomous on-call incident response console: watch telemetry, investigate root 
 - [Implemented Capabilities](#implemented-capabilities)
 - [Tech Stack](#tech-stack)
 - [Project Structure](#project-structure)
-- [Getting Started](#getting-started)
+- [Getting Started (Local)](#getting-started-local)
+- [Deployment (Vercel + Render + Docker)](#deployment-vercel--render--docker)
 - [Environment Variables](#environment-variables)
 - [Testing & Verification](#testing--verification)
-- [Security Architecture & Notes](#security-architecture--notes)
+- [Security Architecture](#security-architecture)
 - [Sponsor Integrations](#sponsor-integrations)
+
+---
 
 ## Architecture & Data Flow
 
@@ -31,66 +38,75 @@ Autonomous on-call incident response console: watch telemetry, investigate root 
   [Next.js UI :3000] <---(server-side API)--- [FastAPI Backend :8000]
          |                                          |
    (POST /api/remediations/[id]/approve)            +--> [ToolInvestigatorService (Gemini)]
-         |                                          +--> [RemediationService -> GitHub PR]
-         +---(Origin + JSON + X-API-Key)----------->+--> [VerificationService]
-                                                    +--> [n8n Webhook Notifier (async)]
+   (POST /api/demo/[action])                        +--> [RemediationService -> GitHub PR]
+         |                                          +--> [VerificationService]
+         +---(Origin + JSON + X-API-Key)----------->+--> [n8n Webhook Notifier (async)]
 ```
 
-1. **Detection:** `TelemetryPoller` scrapes `TELEMETRY_TARGETS` or `DetectionService.evaluate()` ingests telemetry samples, opening deduplicated `Incident` rows (enforced by partial unique index on `(service_name, source)` for open incidents).
-2. **Investigation:** `ToolInvestigatorService` runs a bounded read-only tool-calling loop (`query_incident_evidence`, `query_metrics`, `search_logs`, `read_repo_file`, `get_recent_commits`, `find_similar_incidents`) and verifies every `cited_evidence` item verbatim against tool outputs.
-3. **Remediation & Human Approval:** `RemediationService` generates and validates a unified diff. `POST /api/remediations/[id]/approve` (Next.js route handler) enforces `Origin` and `application/json`, forwards `X-API-Key` server-side, and triggers GitHub PR creation.
-4. **Verification & Notification:** `VerificationService` evaluates post-fix telemetry windows (`verified_resolved` / `verification_failed`). `notifier.py` dispatches non-blocking, HMAC-SHA256 signed webhooks to `NOTIFY_WEBHOOK_URL` after DB commit.
+1. **Watch & Detect:** `TelemetryPoller` scrapes `TELEMETRY_TARGETS` or `DetectionService.evaluate()` ingests telemetry samples, opening deduplicated `Incident` rows (enforced by a partial unique index on `(service_name, source)` for open incidents).
+2. **Investigate & Diagnose:** `ToolInvestigatorService` runs a bounded read-only tool-calling loop (`query_incident_evidence`, `query_metrics`, `search_logs`, `read_repo_file`, `get_recent_commits`, `find_similar_incidents`) and verifies every `cited_evidence` item verbatim against tool outputs.
+3. **Remediate & Human Approval:** `RemediationService` generates and validates a unified diff. `POST /api/remediations/[id]/approve` (Next.js route handler) enforces `Origin` and `application/json`, forwards `X-API-Key` server-side, and triggers GitHub PR creation.
+4. **Verify & Notify:** `VerificationService` evaluates post-fix telemetry windows (`verified_resolved` / `verification_failed`). `notifier.py` dispatches non-blocking, HMAC-SHA256 signed webhooks to `NOTIFY_WEBHOOK_URL` after DB commit.
+
+---
 
 ## Implemented Capabilities
 
-- **Telemetry Polling & Detection:** Threshold-based 5xx/latency detection and consecutive availability failure tracking.
-- **Bounded Tool-Calling Investigator:** Read-only tools with untrusted-data XML delimiters (`<untrusted_...>`), `redact_secrets()`, and strict citation verification.
+- **Operations Overview (`/`):** Backend health indicator, active/resolved/total incident KPIs, service status cards, and recent incidents with 5s live refresh.
+- **Incident Management (`/incidents` & `/incidents/[id]`):** Searchable, filterable, sortable, keyboard-navigable incident table; 6-stage vertical lifecycle timeline (`Detected`, `Investigated`, `Fix proposed`, `PR opened`, `Applied`, `Verified`); AI root cause & verified citations; monospace `+`/`-` diff viewer; focus-trapped approval dialog; Recharts before/after error-rate & latency chart; safe pure-React postmortem markdown renderer.
+- **Interactive Demo Center (`/demo`):** Controlled `http_500`, `high_latency`, and `combined` fault injection against `payment-api` with auto-expiration (`1–300s`), `APP_ENV=production` rejection, and live incident pipeline progress (`Automated-test verified`, `Live E2E: Blocked by upstream Gemini 503` — see [LIVE_RUN_REPORT.md](docs/LIVE_RUN_REPORT.md)).
 - **Past-Incident Matching (`find_similar_incidents`):** Matches `RESOLVED` incidents for the same service with `verified_resolved` verification and `APPLIED` remediation, ranked by `target_file`, `failure_category`, or `>= 2` distinctive non-stopword keywords.
-- **Next.js Incident Console:** Self-hosted `Atkinson Hyperlegible` + `JetBrains Mono` typography, light/muted-dark themes (`prefers-color-scheme` + cookie toggle), sortable/keyboard-navigable incident table, expandable lifecycle timeline, before/after SVG verification chart, and focus-trapped approval confirmation dialog.
-- **Interactive Demo Controls (`/demo`):** Controlled `http_500`, `high_latency`, and `combined` fault injection against `payment-api` with auto-expiration (`1–300s`), `APP_ENV=production` rejection, and a live incident pipeline view (`Automated-test verified`, `Live E2E: Not verified`).
-- **n8n Webhook Notifier:** Non-blocking post-commit notifications for `incident_opened`, `pr_ready`, `verified_resolved`, and `verification_failed` with bounded deduplication and payload size cap (`4096` bytes).
+- **n8n Webhook Notifier:** Non-blocking post-commit notifications for `incident_opened`, `pr_ready`, `verified_resolved`, and `verification_failed` with bounded deduplication and `4096`-byte payload cap.
+
+---
 
 ## Tech Stack
 
-- **Backend:** Python 3.11+, FastAPI, SQLAlchemy, Alembic, Pydantic Settings, `httpx`, `google-genai`
-- **Frontend:** Next.js 15 (App Router), React 19, TypeScript, `next/font/google`
-- **Database:** SQLite (default local/test) or PostgreSQL (`DATABASE_URL`)
+- **Backend:** Python 3.11+, FastAPI, SQLAlchemy, Alembic (`0009_create_postmortems`), Pydantic Settings, `httpx`, `google-genai`
+- **Frontend:** Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, Lucide React, Recharts, TanStack Query, Framer Motion, Zod
+- **Database:** SQLite (default local/test) or Neon PostgreSQL (`DATABASE_URL`)
 - **Synthetic Target:** FastAPI payment service (`services/payment_api`)
+
+---
 
 ## Project Structure
 
 ```text
 OpsPilot-AI/
+├── .github/
+│   ├── workflows/ci.yml     # PR CI: backend, payment-api, frontend
+│   └── dependabot.yml       # Weekly pip + npm updates
 ├── backend/
 │   ├── app/
-│   │   ├── api/v1/          # FastAPI routers & fail-closed X-API-Key auth
+│   │   ├── api/v1/          # FastAPI routers (health, incidents, remediations, webhooks, detection, demo)
 │   │   ├── core/            # config.py, security.py (redact_secrets, sanitize_untrusted)
+│   │   ├── dependencies/    # Fail-closed X-API-Key auth
 │   │   ├── models/          # Incident, IncidentEvidence, Investigation, RemediationProposal, Postmortem
 │   │   └── services/        # Detection, TelemetryPoller, ToolInvestigator, Remediation, Verification, Notifier
 │   ├── alembic/             # Database migrations
-│   ├── scripts/preflight.py # Environment & connectivity preflight checks
-│   └── tests/               # Pytest suite (SQLite, no network)
+│   ├── scripts/             # preflight.py, generate_traffic.py
+│   ├── tests/               # Pytest suite (86 passed, SQLite, no network)
+│   └── Dockerfile
 ├── frontend/
+│   ├── public/logo.jpg      # App logo
 │   ├── src/
-│   │   ├── app/             # Next.js pages & server-side /api/remediations/[id]/approve proxy
-│   │   ├── components/      # IncidentListClient, IncidentDetailClient, StatusMarkers, ThemeToggle
-│   │   └── lib/api.ts       # server-only backend client
-│   └── scripts/check-contrast.mjs # WCAG 2.1 contrast ratio checker
-├── services/payment_api/    # Synthetic target service on :8001
-└── docs/n8n-workflow.json   # Example n8n workflow export (NOT VERIFIED)
+│   │   ├── app/             # /, /incidents, /incidents/[id], /demo, /api/demo/[action], /api/remediations/[id]/approve
+│   │   ├── components/      # AppShell, OverviewClient, IncidentListClient, IncidentDetailClient, VerificationChart, DemoControlsClient
+│   │   └── lib/             # api.ts (server-only), utils.ts (cn)
+│   ├── scripts/check-contrast.mjs
+│   └── Dockerfile
+├── services/payment_api/    # Synthetic target service (:8001)
+└── docs/
+    ├── LIVE_RUN_REPORT.md
+    └── n8n-workflow.json    # Example n8n workflow export (NOT VERIFIED)
 ```
 
-## Getting Started
+---
 
-### Prerequisites
-
-- Python 3.11+
-- Node.js 20+ and `npm`
-
-### Setup & Run
+## Getting Started (Local)
 
 ```bash
-# 1. Backend
+# 1. Backend (:8000)
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -99,18 +115,25 @@ cp .env.example .env
 alembic upgrade head
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
-# 2. Synthetic Payment API (new terminal)
+# 2. Synthetic Payment API (:8001, new terminal)
 cd services/payment_api
 ..\..\backend\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001
 
-# 3. Frontend (new terminal)
+# 3. Frontend (:3000, new terminal)
 cd frontend
 npm install
 cp .env.example .env.local
 npm run dev
 ```
 
-Open `http://localhost:3000`.
+---
+
+## Deployment (Vercel + Render + Docker)
+
+- **Vercel (Frontend):** Set **Root Directory** to `frontend`, configure `API_BASE_URL`, `API_KEY`, `DASHBOARD_BASE_URL`, and `ALLOWED_ORIGINS`, then deploy `main`.
+- **Render (Backend):** Deploy `backend/` (or `backend/Dockerfile`) with `APP_ENV=production`, `API_KEY`, `DATABASE_URL`, `GEMINI_API_KEY`, `GITHUB_TOKEN`, `GITHUB_REPO`, `CORS_ORIGINS`, and `DASHBOARD_BASE_URL`. Keep `ENABLE_DEMO_CONTROLS=false` (automatically blocked in `production`).
+
+---
 
 ## Environment Variables
 
@@ -118,8 +141,9 @@ Open `http://localhost:3000`.
 
 | Variable | Description | Required |
 |---|---|---|
+| `APP_ENV` | `development` or `production` (disables `/docs`, `/redoc`, `/openapi.json`, and `/api/v1/demo/*` in `production`) | No |
 | `DATABASE_URL` | SQLAlchemy connection string (defaults to SQLite) | No |
-| `API_KEY` | Required via `X-API-Key` on protected routes in all `APP_ENV` modes when set | Recommended |
+| `API_KEY` | Required via `X-API-Key` on all protected routes when set | Recommended |
 | `GEMINI_API_KEY` | Google Gemini API key | For AI investigation |
 | `GITHUB_TOKEN` | GitHub PAT for PR creation | For PR creation |
 | `GITHUB_REPO` | Target repo in `owner/repo` format | For PR creation |
@@ -127,50 +151,49 @@ Open `http://localhost:3000`.
 | `NOTIFY_WEBHOOK_URL` | n8n webhook URL (`https://`, or `http://localhost` only) | No |
 | `NOTIFY_WEBHOOK_SECRET` | HMAC-SHA256 secret for `X-OpsPilot-Signature` | No |
 | `DASHBOARD_BASE_URL` | Base URL for `dashboard_url` in notifications | No |
-| `ENABLE_DEMO_CONTROLS` | Enable `/api/v1/demo/*` fault-injection controls (never in production) | No (default `false`) |
+| `ENABLE_DEMO_CONTROLS` | Enable `/api/v1/demo/*` (never in `production`) | No (default `false`) |
 
 **Frontend (`frontend/.env.local`):**
 
 | Variable | Description | Required |
 |---|---|---|
-| `API_BASE_URL` | Backend URL (default `http://127.0.0.1:8000`) | No |
-| `API_KEY` | Server-side API key matching `backend/.env` | If backend `API_KEY` is set |
-| `ALLOWED_ORIGINS` | Comma-separated allowed `Origin` values for `POST /api/remediations/[id]/approve` | No |
-| `NEON_AUTH_BASE_URL` | Neon Managed Better Auth URL from Neon Console | Yes (for dashboard auth) |
-| `NEON_AUTH_COOKIE_SECRET` | Cookie signing secret (>= 32 chars; required at `next build` time) | Yes (for dashboard auth) |
-| `ALLOWED_USERS` | Comma-separated verified emails/usernames allowed to view dashboard & approve fixes | Yes (for dashboard auth) |
+| `API_BASE_URL` | Backend URL (`http://127.0.0.1:8000` or Render URL) | Yes |
+| `API_KEY` | Server-side API key matching backend `API_KEY` | If backend `API_KEY` is set |
+| `DASHBOARD_BASE_URL` | Frontend URL (`http://localhost:3000` or Vercel URL) | Yes |
+| `ALLOWED_ORIGINS` | Comma-separated allowed `Origin` values for `POST` route handlers | Yes |
+
+---
 
 ## Testing & Verification
 
 ```bash
-# Backend unit & integration tests (84 passed, SQLite, no network)
+# Backend unit & integration tests (86 passed, SQLite, no network)
 cd backend; .\.venv\Scripts\python.exe -m pytest -q
 
 # Synthetic Payment API tests (4 passed)
 cd services/payment_api; ..\..\backend\.venv\Scripts\python.exe -m pytest -q
 
-# Frontend production build, lint, and WCAG contrast check
-cd frontend; npm run build; npm run lint; node scripts/check-contrast.mjs
+# Frontend lint, production build, and WCAG contrast check (26/26 passed)
+cd frontend; npm run lint; npm run build; node scripts/check-contrast.mjs
 ```
 
-## Security Architecture & Notes
+---
+
+## Security Architecture
 
 - **Fail-Closed API Auth:** When `API_KEY` is set, all non-allowlisted backend routes require `X-API-Key` regardless of `APP_ENV`.
-- **Server-Side Key Isolation:** `frontend/src/lib/api.ts` imports `"server-only"`; `X-API-Key` is never exposed to browser code.
-- **Dashboard Access:** Protected by Neon Managed Better Auth (`@neondatabase/auth` `0.7.0-beta` — pre-1.0 beta package, `middleware.ts`, `/sign-in`, `/api/auth/[...path]`) plus `ALLOWED_USERS` allowlist on every server-side fetch, server page, `/api/demo/[action]`, and `/api/remediations/[id]/approve` (`NOT VERIFIED` live against a real Neon Console URL). Auth state lives in Postgres `neon_auth` schema and is not managed or dropped by Alembic.
-  - **Pre-deployment requirement:** Upgrade to **Next.js 16** (which also moves `middleware.ts` to `proxy.ts`) together with a `@neondatabase/auth` release depending on `better-auth >= 1.7.7`, and in the **Neon Console Auth settings** confirm **Magic Link and social/OAuth providers are disabled** before public deployment.
-  - **Open `npm audit` items (7 total: 1 critical, 4 high, 1 moderate, 1 low):**
-    - `better-auth` (`GHSA-965c-763c-88jm`, critical, fixed in `better-auth 1.7.7`): this app does not host a `better-auth` server and uses email/password only, so the vulnerable path is not reachable through the frontend dependency; the Neon-hosted service's patch level and its Magic Link / social-provider configuration are `NOT VERIFIED`.
-    - `@better-auth/drizzle-adapter` (`GHSA-44jh-23m7-hpcf`, transitive via `@neondatabase/auth`), `postcss` (`GHSA-qx2v-qp2m-jg93`, `GHSA-6g55-p6wh-862q`, `GHSA-fxqj-rqcc-2cmp`, `GHSA-r28c-9q8g-f849`; transitive via `next@15.5.29`), and `zod` (`GHSA-mrhx-c7xc-m3w5`; transitive via `@neondatabase/auth`).
-  - **Post-deploy smoke test:** (1) Unauthenticated `GET /` redirects to `/sign-in` and `POST /api/remediations/<id>/approve` returns `401`. (2) Logged-in user not in `ALLOWED_USERS` receives `403`.
-  - **Limitation:** The dashboard login path has not been tested end to end with the real session cookie until the frontend env variables are set (`NOT VERIFIED`).
+- **Server-Side Key Isolation:** `frontend/src/lib/api.ts` imports `"server-only"`; `X-API-Key` is never exposed to browser code (`NEXT_PUBLIC_` is unused).
+- **CSRF / Origin Hardening:** `POST /api/remediations/[id]/approve` and `POST /api/demo/[action]` enforce `Origin` against `DASHBOARD_BASE_URL` + `ALLOWED_ORIGINS` and require `Content-Type: application/json`.
+- **Dashboard Access:** The OpsPilot AI dashboard has no user login; whoever can reach it can approve fixes, so it is intended for local/demo use only.
 - **Untrusted Content:** Logs, diffs, evidence, and postmortems are rendered as plain text / structured React nodes (no `dangerouslySetInnerHTML`, `javascript:` URLs blocked).
+
+---
 
 ## Sponsor Integrations
 
 | Integration | Status | Notes |
 |---|---|---|
-| **Past incidents** (`find_similar_incidents`) | `MOCK ONLY` / `NOT VERIFIED LIVE` | Read-only investigator tool matching verified-resolved incidents by service, applied `target_file`, `failure_category`, or `>= 2` distinctive keywords. Repeat-fault test uses a scripted fake model (`MOCK ONLY`). |
-| **n8n** | `MOCK ONLY` | Non-blocking webhook notifier (`NOTIFY_WEBHOOK_URL`, optional `NOTIFY_WEBHOOK_SECRET` HMAC-SHA256 + `X-OpsPilot-Timestamp`). Example workflow in [`docs/n8n-workflow.json`](docs/n8n-workflow.json) is `NOT VERIFIED` until imported into n8n and **does not verify `X-OpsPilot-Signature` / `X-OpsPilot-Timestamp`**. Limitations: in-memory deduplication resets on restart, and daemon-thread notifications can be lost at shutdown. |
+| **Past incidents** (`find_similar_incidents`) | `MOCK ONLY` / `NOT VERIFIED LIVE` | Read-only investigator tool matching verified-resolved incidents by service, applied `target_file`, `failure_category`, or `>= 2` distinctive keywords. |
+| **n8n** | `MOCK ONLY` | Non-blocking webhook notifier (`NOTIFY_WEBHOOK_URL`, optional `NOTIFY_WEBHOOK_SECRET` HMAC-SHA256 + `X-OpsPilot-Timestamp`). [`docs/n8n-workflow.json`](docs/n8n-workflow.json) is `NOT VERIFIED` and does not verify `X-OpsPilot-Signature` / `X-OpsPilot-Timestamp`. |
 | **Keploy** | `Not implemented` | Deferred. |
 | **Olostep** | `Not implemented` | Deferred. |
